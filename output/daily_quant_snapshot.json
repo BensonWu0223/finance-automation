@@ -1,21 +1,21 @@
 {
-  "generated_at_utc": "2026-12-07T13:49:16Z",
+  "generated_at_utc": "2026-12-07T14:19:53Z",
   "market_regime": {
     "signal": "YELLOW",
     "action_label": "警戒降速 (CAUTION_SLOWDOWN)",
     "triggered_rules": [
-      "20.0 <= VIX (22.78) < 28.0",
+      "20.0 <= VIX (22.73) < 28.0",
       "145.0% <= tw_margin_ratio (159.44%) <= 160.0%"
     ],
     "indicators": {
       "vix": {
-        "value": 22.78,
+        "value": 22.73,
         "trading_date": "2026-12-07",
         "status": "OK"
       },
       "move": {
-        "value": 90.43,
-        "trading_date": "2026-12-04",
+        "value": 94.94,
+        "trading_date": "2026-12-07",
         "status": "OK",
         "note": null
       },
@@ -99,6 +99,23 @@
           "target_reached": false
         }
       ]
+    },
+    "tsmc_target_zone_analysis": {
+      "symbol": "2330.TW",
+      "current_close_twd": 2140.0,
+      "trading_date": "2026-12-07",
+      "zones": {
+        "conservative": {
+          "target_price_twd": null,
+          "gap_to_target_pct": null,
+          "target_reached": null
+        },
+        "aggressive": {
+          "target_price_twd": null,
+          "gap_to_target_pct": null,
+          "target_reached": null
+        }
+      }
     }
   },
   "us_market": {
@@ -162,9 +179,9 @@
     },
     "fx_usd_twd": {
       "symbol": "TWD=X",
-      "close": 32.964,
+      "close": 32.955,
       "prev_close": 32.918,
-      "daily_change_pct": 0.14,
+      "daily_change_pct": 0.11,
       "trading_date": "2026-12-07",
       "status": "OK"
     }
@@ -172,10 +189,10 @@
   "arbitrage_2330_tsm": {
     "tw_2330_close_twd": 2140.0,
     "tsm_adr_close_usd": 358.41,
-    "usd_twd_rate": 32.964,
+    "usd_twd_rate": 32.955,
     "adr_conversion_ratio": 5.0,
-    "tsm_implied_twd": 2362.93,
-    "premium_discount_pct": 10.42,
+    "tsm_implied_twd": 2362.28,
+    "premium_discount_pct": 10.39,
     "tw_trading_date": "2026-12-07",
     "us_trading_date": "2026-12-04",
     "fx_trading_date": "2026-12-07",

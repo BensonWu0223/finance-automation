@@ -3,18 +3,23 @@
 
 Strictly follows docs/PORTFOLIO_SPEC.md (V2 - Execution Ready):
 - Module 1: Market quotes (TW, US, FX), 2330 vs TSM ADR premium/discount,
-            trading date alignment guard, and TAIEX pullback scenarios.
+            trading date alignment guard, TAIEX pullback scenarios, and
+            TSMC target zone distance analysis.
 - Module 2: Deterministic Market Regime Circuit Breaker (^VIX, ^MOVE,
             TWSE margin maintenance ratio -> RED / YELLOW / GREEN).
-- Module 3: Data Quality Gate (no silent zero-degradation, portfolio pool
-            allocation 100.0% +- 0.01% validation).
+- Module 3: Data Quality Gate (no silent zero-degradation, staleness guard,
+            portfolio pool allocation 100.0% +- 0.01% validation).
+- Reporting: Automatic Markdown dashboard output to $GITHUB_STEP_SUMMARY
+             when running inside GitHub Actions.
 """
 
 from __future__ import annotations
 
 import json
 import math
-from datetime import datetime, timedelta, timezone
+import os
+import time
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +39,10 @@ TAIEX_SYMBOL = "^TWII"
 FX_SYMBOL = "TWD=X"
 VIX_SYMBOL = "^VIX"
 MOVE_SYMBOL = "^MOVE"
+
+MAX_RETRIES = 3
+RETRY_BASE_DELAY_SEC = 2.0
+MAX_STALE_BUSINESS_DAYS = 5
 
 TWSE_HEADERS = {
     "User-Agent": (
@@ -87,6 +96,50 @@ def add_alert(
     )
 
 
+def business_days_since(date_str: str | None, reference_date: date) -> int | None:
+    """Count weekdays strictly after `date_str` up to and including `reference_date`."""
+    if not date_str:
+        return None
+    try:
+        target = date.fromisoformat(date_str)
+    except ValueError:
+        return None
+
+    if target >= reference_date:
+        return 0
+
+    days = 0
+    cursor = target + timedelta(days=1)
+    while cursor <= reference_date:
+        if cursor.weekday() < 5:
+            days += 1
+        cursor += timedelta(days=1)
+    return days
+
+
+def check_staleness(
+    item: str,
+    trading_date: str | None,
+    reference_date: date,
+    alerts: list[dict[str, Any]],
+    max_business_days: int = MAX_STALE_BUSINESS_DAYS,
+) -> None:
+    """Emit a WARNING alert if an available trading_date is older than max_business_days."""
+    age = business_days_since(trading_date, reference_date)
+    if age is not None and age > max_business_days:
+        add_alert(
+            alerts,
+            "module_3_staleness",
+            item,
+            (
+                f"Data may be stale: latest trading_date is {trading_date} "
+                f"({age} business days old vs {reference_date.isoformat()}, "
+                f"threshold={max_business_days})"
+            ),
+            severity="WARNING",
+        )
+
+
 def load_portfolio_state(path: Path) -> dict[str, Any]:
     with path.open("r", encoding="utf-8") as f:
         return json.load(f)
@@ -98,76 +151,78 @@ def fetch_yfinance_quote(
     module: str,
     round_digits: int = 2,
     severity_on_fail: str = "ERROR",
+    max_retries: int = MAX_RETRIES,
+    base_delay_sec: float = RETRY_BASE_DELAY_SEC,
 ) -> dict[str, Any]:
-    """Fetch latest daily close, previous close, daily change %, and exchange trading date."""
-    try:
-        ticker = yf.Ticker(symbol)
-        hist = ticker.history(period="10d", interval="1d", auto_adjust=False)
-    except Exception as exc:  # noqa: BLE001
-        add_alert(alerts, module, symbol, f"yfinance exception: {exc}", severity=severity_on_fail)
-        return {
-            "symbol": symbol,
-            "close": None,
-            "prev_close": None,
-            "daily_change_pct": None,
-            "trading_date": None,
-            "status": "DATA_UNAVAILABLE",
-        }
+    """Fetch latest daily close, prev close, change %, and trading date with retry/backoff."""
+    last_reason = "Unknown error"
 
-    if hist is None or hist.empty or "Close" not in hist.columns:
-        add_alert(alerts, module, symbol, "yfinance returned empty history", severity=severity_on_fail)
-        return {
-            "symbol": symbol,
-            "close": None,
-            "prev_close": None,
-            "daily_change_pct": None,
-            "trading_date": None,
-            "status": "DATA_UNAVAILABLE",
-        }
+    for attempt in range(1, max_retries + 1):
+        try:
+            ticker = yf.Ticker(symbol)
+            hist = ticker.history(period="10d", interval="1d", auto_adjust=False)
+        except Exception as exc:  # noqa: BLE001
+            last_reason = f"yfinance exception: {exc}"
+            hist = None
+        else:
+            if hist is None or hist.empty or "Close" not in hist.columns:
+                last_reason = "yfinance returned empty history"
+                hist = None
+            else:
+                valid_hist = hist.dropna(subset=["Close"])
+                if valid_hist.empty:
+                    last_reason = "All Close values are NaN"
+                    hist = None
+                else:
+                    last_row = valid_hist.iloc[-1]
+                    close_val = safe_float(last_row["Close"])
+                    if close_val is None:
+                        last_reason = "Latest Close value is non-finite"
+                        hist = None
+                    else:
+                        last_ts = valid_hist.index[-1]
+                        trading_date = last_ts.strftime("%Y-%m-%d")
 
-    # Drop rows with NaN Close values so we never emit NaN or 0.0
-    valid_hist = hist.dropna(subset=["Close"])
-    if valid_hist.empty:
-        add_alert(alerts, module, symbol, "All Close values are NaN", severity=severity_on_fail)
-        return {
-            "symbol": symbol,
-            "close": None,
-            "prev_close": None,
-            "daily_change_pct": None,
-            "trading_date": None,
-            "status": "DATA_UNAVAILABLE",
-        }
+                        prev_close_val: float | None = None
+                        daily_change_pct: float | None = None
+                        if len(valid_hist) >= 2:
+                            prev_close_val = safe_float(valid_hist.iloc[-2]["Close"])
+                            if prev_close_val is not None and prev_close_val != 0.0:
+                                daily_change_pct = round(
+                                    ((close_val - prev_close_val) / prev_close_val) * 100.0,
+                                    2,
+                                )
 
-    last_row = valid_hist.iloc[-1]
-    close_val = safe_float(last_row["Close"])
-    if close_val is None:
-        add_alert(alerts, module, symbol, "Latest Close value is non-finite", severity=severity_on_fail)
-        return {
-            "symbol": symbol,
-            "close": None,
-            "prev_close": None,
-            "daily_change_pct": None,
-            "trading_date": None,
-            "status": "DATA_UNAVAILABLE",
-        }
+                        return {
+                            "symbol": symbol,
+                            "close": round(close_val, round_digits),
+                            "prev_close": (
+                                round(prev_close_val, round_digits)
+                                if prev_close_val is not None
+                                else None
+                            ),
+                            "daily_change_pct": daily_change_pct,
+                            "trading_date": trading_date,
+                            "status": "OK",
+                        }
 
-    last_ts = valid_hist.index[-1]
-    trading_date = last_ts.strftime("%Y-%m-%d")
+        if attempt < max_retries:
+            time.sleep(base_delay_sec * (2 ** (attempt - 1)))
 
-    prev_close_val: float | None = None
-    daily_change_pct: float | None = None
-    if len(valid_hist) >= 2:
-        prev_close_val = safe_float(valid_hist.iloc[-2]["Close"])
-        if prev_close_val is not None and prev_close_val != 0.0:
-            daily_change_pct = round(((close_val - prev_close_val) / prev_close_val) * 100.0, 2)
-
+    add_alert(
+        alerts,
+        module,
+        symbol,
+        f"{last_reason} (after {max_retries} attempts)",
+        severity=severity_on_fail,
+    )
     return {
         "symbol": symbol,
-        "close": round(close_val, round_digits),
-        "prev_close": round(prev_close_val, round_digits) if prev_close_val is not None else None,
-        "daily_change_pct": daily_change_pct,
-        "trading_date": trading_date,
-        "status": "OK",
+        "close": None,
+        "prev_close": None,
+        "daily_change_pct": None,
+        "trading_date": None,
+        "status": "DATA_UNAVAILABLE",
     }
 
 
@@ -238,6 +293,42 @@ def compute_taiex_pullback_analysis(
     }
 
 
+def compute_tsmc_target_zone_analysis(
+    quote_2330: dict[str, Any],
+    target_zones: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Compute distance from current 2330.TW close to configured conservative/aggressive zones."""
+    current_2330 = safe_float(quote_2330.get("close"))
+    zones_input = target_zones if isinstance(target_zones, dict) else {}
+
+    zones_out: dict[str, Any] = {}
+    for tier in ("conservative", "aggressive"):
+        target_price = safe_float(zones_input.get(tier))
+        if target_price is not None and target_price <= 0:
+            target_price = None
+
+        gap_to_target_pct: float | None = None
+        target_reached: bool | None = None
+        if target_price is not None and current_2330 is not None and current_2330 > 0:
+            # Negative means 2330.TW needs to drop further to reach target price;
+            # 0 or positive means 2330.TW is already at or below target price.
+            gap_to_target_pct = round(((target_price - current_2330) / current_2330) * 100.0, 2)
+            target_reached = current_2330 <= target_price
+
+        zones_out[tier] = {
+            "target_price_twd": round(target_price, 2) if target_price is not None else None,
+            "gap_to_target_pct": gap_to_target_pct,
+            "target_reached": target_reached,
+        }
+
+    return {
+        "symbol": "2330.TW",
+        "current_close_twd": current_2330,
+        "trading_date": quote_2330.get("trading_date"),
+        "zones": zones_out,
+    }
+
+
 def compute_arbitrage_2330_tsm(
     quote_2330: dict[str, Any],
     quote_tsm: dict[str, Any],
@@ -297,6 +388,29 @@ def compute_arbitrage_2330_tsm(
         "is_same_trading_date": is_same_trading_date,
         "date_alignment_status": date_alignment_status,
     }
+
+
+def _get_json_with_retry(
+    session: requests.Session,
+    url: str,
+    params: dict[str, Any],
+    timeout: int = 15,
+    max_retries: int = MAX_RETRIES,
+    base_delay_sec: float = RETRY_BASE_DELAY_SEC,
+) -> dict[str, Any]:
+    """Perform HTTP GET returning JSON, retrying transient network/HTTP/JSON errors."""
+    last_exc: Exception | None = None
+    for attempt in range(1, max_retries + 1):
+        try:
+            resp = session.get(url, params=params, timeout=timeout)
+            resp.raise_for_status()
+            return resp.json()
+        except (requests.RequestException, ValueError) as exc:
+            last_exc = exc
+            if attempt < max_retries:
+                time.sleep(base_delay_sec * (2 ** (attempt - 1)))
+    assert last_exc is not None
+    raise last_exc
 
 
 def _extract_twse_margin_totals_and_stocks(
@@ -388,13 +502,11 @@ def fetch_tw_margin_maintenance_ratio(
         date_iso = candidate_date.strftime("%Y-%m-%d")
 
         try:
-            resp_margin = session.get(
+            margin_json = _get_json_with_retry(
+                session,
                 "https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN",
                 params={"date": date_param, "selectType": "ALL", "response": "json"},
-                timeout=15,
             )
-            resp_margin.raise_for_status()
-            margin_json = resp_margin.json()
         except Exception as exc:  # noqa: BLE001
             last_error = f"TWSE MI_MARGN request failed on {date_iso}: {exc}"
             continue
@@ -411,13 +523,11 @@ def fetch_tw_margin_maintenance_ratio(
             continue
 
         try:
-            resp_index = session.get(
+            index_json = _get_json_with_retry(
+                session,
                 "https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX",
                 params={"date": date_param, "type": "ALLBUT0999", "response": "json"},
-                timeout=15,
             )
-            resp_index.raise_for_status()
-            index_json = resp_index.json()
         except Exception as exc:  # noqa: BLE001
             last_error = f"TWSE MI_INDEX request failed on {date_iso}: {exc}"
             continue
@@ -657,9 +767,127 @@ def validate_pool_allocation(
     }
 
 
+def _fmt_val(val: Any, suffix: str = "") -> str:
+    if val is None:
+        return "N/A"
+    return f"{val}{suffix}"
+
+
+def _fmt_signed_pct(val: float | None) -> str:
+    if val is None:
+        return "N/A"
+    sign = "+" if val > 0 else ""
+    return f"{sign}{val:.2f}%"
+
+
+def format_markdown_summary(snapshot: dict[str, Any]) -> str:
+    """Render a compact Markdown dashboard suitable for $GITHUB_STEP_SUMMARY."""
+    regime = snapshot["market_regime"]
+    signal = regime["signal"]
+    icon = {"RED": "🔴", "YELLOW": "🟡", "GREEN": "🟢"}.get(signal, "⚪")
+    ind = regime["indicators"]
+    arb = snapshot["arbitrage_2330_tsm"]
+    pullback = snapshot["tw_market"]["taiex_pullback_analysis"]
+    tsmc_zones = snapshot["tw_market"]["tsmc_target_zone_analysis"]
+    portfolio = snapshot["portfolio_status"]
+    alerts = snapshot["data_quality_alerts"]
+
+    lines: list[str] = [
+        f"## {icon} Daily Quant Snapshot — `{signal}`",
+        f"- **Generated (UTC):** `{snapshot['generated_at_utc']}`",
+        f"- **Strategy Mode:** `{portfolio['strategy_mode']}`",
+        f"- **Action:** {regime['action_label']}",
+        f"- **Triggered Rules:** {', '.join(regime['triggered_rules']) or 'None'}",
+        "",
+        "### 1. Market Regime Indicators",
+        "| Indicator | Value | Date | Status |",
+        "| --- | ---: | --- | --- |",
+        f"| `^VIX` | {_fmt_val(ind['vix']['value'])} | {_fmt_val(ind['vix']['trading_date'])} | `{ind['vix']['status']}` |",
+        f"| `^MOVE` | {_fmt_val(ind['move']['value'])} | {_fmt_val(ind['move']['trading_date'])} | `{ind['move']['status']}` |",
+        f"| TWSE Margin Ratio | {_fmt_val(ind['tw_margin_ratio']['value_pct'], '%')} | {_fmt_val(ind['tw_margin_ratio']['as_of_date'])} | `{ind['tw_margin_ratio']['status']}` |",
+        "",
+        "### 2. 2330.TW vs TSM ADR Arbitrage",
+        "| Metric | Value |",
+        "| --- | --- |",
+        f"| `2330.TW` Close | {_fmt_val(arb['tw_2330_close_twd'], ' TWD')} (`{_fmt_val(arb['tw_trading_date'])}`) |",
+        f"| `TSM` ADR Close | {_fmt_val(arb['tsm_adr_close_usd'], ' USD')} (`{_fmt_val(arb['us_trading_date'])}`) |",
+        f"| `USD/TWD` (`TWD=X`) | {_fmt_val(arb['usd_twd_rate'])} (`{_fmt_val(arb['fx_trading_date'])}`) |",
+        f"| TSM Implied TWD | {_fmt_val(arb['tsm_implied_twd'], ' TWD')} |",
+        f"| Premium / Discount | **{_fmt_signed_pct(arb['premium_discount_pct'])}** |",
+        f"| Date Alignment | `{arb['date_alignment_status']}` {'✅' if arb['is_same_trading_date'] else '⚠️'} |",
+        "",
+        "### 3. TAIEX Pullback Tracker (`^TWII`)",
+        f"- **Current `^TWII`:** {_fmt_val(pullback['current_taiex'])} (`{_fmt_val(pullback['trading_date'])}`) | "
+        f"**Peak Ref:** {_fmt_val(pullback['peak_reference'])} | "
+        f"**Current Drawdown:** {_fmt_signed_pct(pullback['current_drawdown_from_peak_pct'])}",
+        "",
+        "| Scenario | Target Index | Gap from Current | Reached |",
+        "| ---: | ---: | ---: | --- |",
+    ]
+
+    for sc in pullback.get("scenarios", []):
+        reached_str = "✅ Yes" if sc["target_reached"] else ("No" if sc["target_reached"] is False else "N/A")
+        lines.append(
+            f"| {sc['drawdown_pct']:.0f}% | {sc['target_index_level']:,.2f} | "
+            f"{_fmt_signed_pct(sc['gap_to_target_pct'])} | {reached_str} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "### 4. TSMC Target Zones (`2330.TW`)",
+            "| Tier | Target (TWD) | Gap from Current | Reached |",
+            "| --- | ---: | ---: | --- |",
+        ]
+    )
+    for tier in ("conservative", "aggressive"):
+        z = tsmc_zones["zones"][tier]
+        reached_str = "✅ Yes" if z["target_reached"] else ("No" if z["target_reached"] is False else "Not set")
+        lines.append(
+            f"| `{tier}` | {_fmt_val(z['target_price_twd'])} | "
+            f"{_fmt_signed_pct(z['gap_to_target_pct'])} | {reached_str} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "### 5. Portfolio & Data Quality Gate",
+            f"- **TW Pool Allocation:** `{portfolio['tw_pool']['total_allocation_pct']}%` "
+            f"({'✅ Valid' if portfolio['tw_pool']['allocation_valid'] else '❌ Invalid'})",
+            f"- **US Pool Allocation:** `{portfolio['us_pool']['total_allocation_pct']}%` "
+            f"({'✅ Valid' if portfolio['us_pool']['allocation_valid'] else '❌ Invalid'})",
+            f"- **Data Quality Alerts:** `{len(alerts)}`",
+        ]
+    )
+
+    if alerts:
+        lines.extend(
+            [
+                "",
+                "| Severity | Module | Item | Reason |",
+                "| --- | --- | --- | --- |",
+            ]
+        )
+        for alert in alerts:
+            lines.append(
+                f"| `{alert['severity']}` | `{alert['module']}` | `{alert['item']}` | {alert['reason']} |"
+            )
+
+    return "\n".join(lines) + "\n"
+
+
+def write_github_step_summary(snapshot: dict[str, Any]) -> None:
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not summary_path:
+        return
+    with Path(summary_path).open("a", encoding="utf-8") as f:
+        f.write(format_markdown_summary(snapshot))
+
+
 def run_pipeline() -> dict[str, Any]:
     alerts: list[dict[str, Any]] = []
     generated_at_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    today_tpe = datetime.now(TAIPEI_TZ).date()
 
     portfolio_state = load_portfolio_state(PORTFOLIO_STATE_PATH)
     tw_pool = portfolio_state.get("tw_pool", {})
@@ -669,7 +897,7 @@ def run_pipeline() -> dict[str, Any]:
     tw_watchlist = list(dict.fromkeys(list(tw_pool.get("watchlist", [])) + DEFAULT_TW_WATCHLIST))
     us_watchlist = list(dict.fromkeys(list(us_pool.get("watchlist", [])) + DEFAULT_US_WATCHLIST))
 
-    # --- Module 1: Quotes & Arbitrage ---
+    # --- Module 1: Quotes, Pullback, TSMC Target Zones & Arbitrage ---
     tw_quotes = {
         sym: fetch_yfinance_quote(sym, alerts, "module_1_quotes", round_digits=2)
         for sym in tw_watchlist
@@ -687,6 +915,11 @@ def run_pipeline() -> dict[str, Any]:
         peak_reference=tw_pool.get("taiex_peak_reference", 49822.0),
         pullback_scenarios=tw_pool.get("pullback_scenarios", [-0.32, -0.35, -0.40]),
         alerts=alerts,
+    )
+
+    tsmc_target_zone_analysis = compute_tsmc_target_zone_analysis(
+        quote_2330=tw_quotes.get("2330.TW", {}),
+        target_zones=tw_pool.get("tsmc_target_zones_twd"),
     )
 
     arbitrage_2330_tsm = compute_arbitrage_2330_tsm(
@@ -708,7 +941,17 @@ def run_pipeline() -> dict[str, Any]:
     tw_margin = fetch_tw_margin_maintenance_ratio(alerts)
     market_regime = evaluate_market_regime(vix_quote, move_quote, tw_margin, alerts)
 
-    # --- Module 3: Data Quality Gate & Portfolio Allocation Validation ---
+    # --- Module 3: Data Quality Gate (Staleness Guard & Portfolio Allocation Validation) ---
+    for sym, q in tw_quotes.items():
+        check_staleness(sym, q.get("trading_date"), today_tpe, alerts)
+    check_staleness(TAIEX_SYMBOL, taiex_quote.get("trading_date"), today_tpe, alerts)
+    for sym, q in us_quotes.items():
+        check_staleness(sym, q.get("trading_date"), today_tpe, alerts)
+    check_staleness(FX_SYMBOL, fx_quote.get("trading_date"), today_tpe, alerts)
+    check_staleness(VIX_SYMBOL, vix_quote.get("trading_date"), today_tpe, alerts)
+    check_staleness(MOVE_SYMBOL, move_quote.get("trading_date"), today_tpe, alerts)
+    check_staleness("tw_margin_ratio", tw_margin.get("as_of_date"), today_tpe, alerts)
+
     tw_pool_status = validate_pool_allocation("tw_pool", tw_pool, alerts)
     tw_pool_status["tsmc_target_zones_twd"] = tw_pool.get("tsmc_target_zones_twd")
 
@@ -731,6 +974,7 @@ def run_pipeline() -> dict[str, Any]:
             "index": taiex_quote,
             "quotes": tw_quotes,
             "taiex_pullback_analysis": taiex_pullback_analysis,
+            "tsmc_target_zone_analysis": tsmc_target_zone_analysis,
         },
         "us_market": {
             "quotes": us_quotes,
@@ -745,6 +989,8 @@ def run_pipeline() -> dict[str, Any]:
     with OUTPUT_SNAPSHOT_PATH.open("w", encoding="utf-8") as f:
         json.dump(snapshot, f, ensure_ascii=False, indent=2)
         f.write("\n")
+
+    write_github_step_summary(snapshot)
 
     return snapshot
 
