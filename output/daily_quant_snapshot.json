@@ -1,0 +1,231 @@
+{
+  "generated_at_utc": "2026-12-07T13:36:03Z",
+  "market_regime": {
+    "signal": "YELLOW",
+    "action_label": "警戒降速 (CAUTION_SLOWDOWN)",
+    "triggered_rules": [
+      "20.0 <= VIX (22.68) < 28.0",
+      "145.0% <= tw_margin_ratio (159.44%) <= 160.0%"
+    ],
+    "indicators": {
+      "vix": {
+        "value": 22.68,
+        "trading_date": "2026-12-07",
+        "status": "OK"
+      },
+      "move": {
+        "value": 90.43,
+        "trading_date": "2026-12-04",
+        "status": "OK",
+        "note": null
+      },
+      "tw_margin_ratio": {
+        "value_pct": 159.44,
+        "as_of_date": "2026-12-07",
+        "is_fallback_previous_day": false,
+        "status": "OK",
+        "source": "TWSE Official API (MI_MARGN + MI_INDEX)",
+        "diagnostics": {
+          "total_margin_loan_billion_twd": 427.64,
+          "total_margin_market_value_billion_twd": 681.82,
+          "matched_symbols": 1244,
+          "unmatched_symbols": 5
+        }
+      }
+    },
+    "thresholds": {
+      "red": "VIX >= 28.0 OR tw_margin_ratio < 145.0",
+      "yellow": "(20.0 <= VIX < 28.0) OR (145.0 <= tw_margin_ratio <= 160.0)",
+      "green": "VIX < 20.0 AND tw_margin_ratio > 160.0"
+    }
+  },
+  "tw_market": {
+    "index": {
+      "symbol": "^TWII",
+      "close": 38886.28,
+      "prev_close": 40963.46,
+      "daily_change_pct": -5.07,
+      "trading_date": "2026-12-07",
+      "status": "OK"
+    },
+    "quotes": {
+      "2330.TW": {
+        "symbol": "2330.TW",
+        "close": 2140.0,
+        "prev_close": 2260.0,
+        "daily_change_pct": -5.31,
+        "trading_date": "2026-12-07",
+        "status": "OK"
+      },
+      "0050.TW": {
+        "symbol": "0050.TW",
+        "close": 91.65,
+        "prev_close": 96.4,
+        "daily_change_pct": -4.93,
+        "trading_date": "2026-12-07",
+        "status": "OK"
+      },
+      "00631L.TW": {
+        "symbol": "00631L.TW",
+        "close": 24.7,
+        "prev_close": 27.38,
+        "daily_change_pct": -9.79,
+        "trading_date": "2026-12-07",
+        "status": "OK"
+      }
+    },
+    "taiex_pullback_analysis": {
+      "peak_reference": 49822.0,
+      "current_taiex": 38886.28,
+      "trading_date": "2026-12-07",
+      "current_drawdown_from_peak_pct": -21.95,
+      "scenarios": [
+        {
+          "drawdown_pct": -32.0,
+          "target_index_level": 33878.96,
+          "gap_to_target_pct": -12.88,
+          "target_reached": false
+        },
+        {
+          "drawdown_pct": -35.0,
+          "target_index_level": 32384.3,
+          "gap_to_target_pct": -16.72,
+          "target_reached": false
+        },
+        {
+          "drawdown_pct": -40.0,
+          "target_index_level": 29893.2,
+          "gap_to_target_pct": -23.13,
+          "target_reached": false
+        }
+      ]
+    }
+  },
+  "us_market": {
+    "quotes": {
+      "TSM": {
+        "symbol": "TSM",
+        "close": 358.41,
+        "prev_close": 376.05,
+        "daily_change_pct": -4.69,
+        "trading_date": "2026-12-04",
+        "status": "OK"
+      },
+      "NVDA": {
+        "symbol": "NVDA",
+        "close": 138.81,
+        "prev_close": 150.57,
+        "daily_change_pct": -7.81,
+        "trading_date": "2026-12-04",
+        "status": "OK"
+      },
+      "AVGO": {
+        "symbol": "AVGO",
+        "close": 317.18,
+        "prev_close": 344.08,
+        "daily_change_pct": -7.82,
+        "trading_date": "2026-12-04",
+        "status": "OK"
+      },
+      "GOOG": {
+        "symbol": "GOOG",
+        "close": 281.75,
+        "prev_close": 287.74,
+        "daily_change_pct": -2.08,
+        "trading_date": "2026-12-04",
+        "status": "OK"
+      },
+      "TSLA": {
+        "symbol": "TSLA",
+        "close": 410.65,
+        "prev_close": 424.76,
+        "daily_change_pct": -3.32,
+        "trading_date": "2026-12-04",
+        "status": "OK"
+      },
+      "INTC": {
+        "symbol": "INTC",
+        "close": 58.51,
+        "prev_close": 63.06,
+        "daily_change_pct": -7.22,
+        "trading_date": "2026-12-04",
+        "status": "OK"
+      },
+      "BWXT": {
+        "symbol": "BWXT",
+        "close": 131.03,
+        "prev_close": 131.97,
+        "daily_change_pct": -0.71,
+        "trading_date": "2026-12-04",
+        "status": "OK"
+      }
+    },
+    "fx_usd_twd": {
+      "symbol": "TWD=X",
+      "close": 32.966,
+      "prev_close": 32.918,
+      "daily_change_pct": 0.15,
+      "trading_date": "2026-12-07",
+      "status": "OK"
+    }
+  },
+  "arbitrage_2330_tsm": {
+    "tw_2330_close_twd": 2140.0,
+    "tsm_adr_close_usd": 358.41,
+    "usd_twd_rate": 32.966,
+    "adr_conversion_ratio": 5.0,
+    "tsm_implied_twd": 2363.07,
+    "premium_discount_pct": 10.42,
+    "tw_trading_date": "2026-12-07",
+    "us_trading_date": "2026-12-04",
+    "fx_trading_date": "2026-12-07",
+    "is_same_trading_date": false,
+    "date_alignment_status": "DIFFERENT_TRADING_DATE"
+  },
+  "portfolio_status": {
+    "strategy_mode": "CASH_CONSOLIDATION_TRACKING",
+    "tw_pool": {
+      "currency": "TWD",
+      "cash_pct": 100.0,
+      "positions_count": 0,
+      "positions_weight_sum_pct": 0.0,
+      "total_allocation_pct": 100.0,
+      "allocation_valid": true,
+      "positions": [],
+      "watchlist": [
+        "2330.TW",
+        "0050.TW",
+        "00631L.TW"
+      ],
+      "tsmc_target_zones_twd": {
+        "conservative": null,
+        "aggressive": null
+      }
+    },
+    "us_pool": {
+      "currency": "USD",
+      "cash_pct": 100.0,
+      "positions_count": 0,
+      "positions_weight_sum_pct": 0.0,
+      "total_allocation_pct": 100.0,
+      "allocation_valid": true,
+      "positions": [],
+      "watchlist": [
+        "TSM",
+        "NVDA",
+        "AVGO",
+        "GOOG",
+        "TSLA",
+        "INTC",
+        "BWXT"
+      ],
+      "tranche_plan": [
+        0.5,
+        0.3,
+        0.2
+      ]
+    },
+    "all_pools_allocation_valid": true
+  },
+  "data_quality_alerts": []
+}
