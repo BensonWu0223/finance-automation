@@ -1,15 +1,15 @@
 {
-  "generated_at_utc": "2026-12-07T13:36:03Z",
+  "generated_at_utc": "2026-12-07T13:49:16Z",
   "market_regime": {
     "signal": "YELLOW",
     "action_label": "警戒降速 (CAUTION_SLOWDOWN)",
     "triggered_rules": [
-      "20.0 <= VIX (22.68) < 28.0",
+      "20.0 <= VIX (22.78) < 28.0",
       "145.0% <= tw_margin_ratio (159.44%) <= 160.0%"
     ],
     "indicators": {
       "vix": {
-        "value": 22.68,
+        "value": 22.78,
         "trading_date": "2026-12-07",
         "status": "OK"
       },
@@ -162,9 +162,9 @@
     },
     "fx_usd_twd": {
       "symbol": "TWD=X",
-      "close": 32.966,
+      "close": 32.964,
       "prev_close": 32.918,
-      "daily_change_pct": 0.15,
+      "daily_change_pct": 0.14,
       "trading_date": "2026-12-07",
       "status": "OK"
     }
@@ -172,9 +172,9 @@
   "arbitrage_2330_tsm": {
     "tw_2330_close_twd": 2140.0,
     "tsm_adr_close_usd": 358.41,
-    "usd_twd_rate": 32.966,
+    "usd_twd_rate": 32.964,
     "adr_conversion_ratio": 5.0,
-    "tsm_implied_twd": 2363.07,
+    "tsm_implied_twd": 2362.93,
     "premium_discount_pct": 10.42,
     "tw_trading_date": "2026-12-07",
     "us_trading_date": "2026-12-04",
