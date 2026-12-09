@@ -1,44 +1,45 @@
 {
   "schema_version": "3.0",
-  "generated_at_utc": "2026-12-08T23:50:47Z",
+  "generated_at_utc": "2026-12-09T23:53:12Z",
   "market_regime": {
     "signal": "YELLOW",
     "action_label": "警戒降速 (CAUTION_SLOWDOWN)",
     "triggered_rules": [
-      "20.0 <= VIX (21.83) < 28.0"
+      "20.0 <= VIX (20.73) < 28.0",
+      "145.0% <= tw_margin_ratio (158.66%) <= 160.0%"
     ],
     "indicators": {
       "vix": {
-        "value": 21.83,
-        "trading_date": "2026-12-08",
+        "value": 20.73,
+        "trading_date": "2026-12-09",
         "status": "OK"
       },
       "vix3m": {
-        "value": 22.82,
-        "trading_date": "2026-12-08",
+        "value": 22.08,
+        "trading_date": "2026-12-09",
         "status": "OK"
       },
       "vix_term_structure": {
-        "ratio_vix_to_vix3m": 0.9566,
-        "state": "FLAT"
+        "ratio_vix_to_vix3m": 0.9389,
+        "state": "CONTANGO"
       },
       "move": {
-        "value": 93.51,
-        "trading_date": "2026-12-08",
+        "value": 88.74,
+        "trading_date": "2026-12-09",
         "status": "OK",
         "note": null
       },
       "tw_margin_ratio": {
-        "value_pct": 160.64,
-        "as_of_date": "2026-12-08",
+        "value_pct": 158.66,
+        "as_of_date": "2026-12-09",
         "is_fallback_previous_day": true,
         "status": "OK",
         "source": "TWSE Official API (MI_MARGN + MI_INDEX)",
         "diagnostics": {
-          "total_margin_loan_billion_twd": 429.09,
-          "total_margin_market_value_billion_twd": 689.3,
-          "matched_symbols": 1242,
-          "unmatched_symbols": 8
+          "total_margin_loan_billion_twd": 429.2,
+          "total_margin_market_value_billion_twd": 680.98,
+          "matched_symbols": 1245,
+          "unmatched_symbols": 5
         }
       }
     },
@@ -52,90 +53,90 @@
     "equities": {
       "^GSPC": {
         "symbol": "^GSPC",
-        "close": 7257.08,
-        "prev_close": 7222.54,
-        "daily_change_pct": 0.48,
-        "trading_date": "2026-12-08",
+        "close": 7258.07,
+        "prev_close": 7257.08,
+        "daily_change_pct": 0.01,
+        "trading_date": "2026-12-09",
         "status": "OK",
         "name": "S&P 500",
         "technicals": {
-          "ma50": 7542.04,
-          "dist_ma50_pct": -3.78,
-          "ma200": 7370.92,
-          "dist_ma200_pct": -1.54,
+          "ma50": 7533.78,
+          "dist_ma50_pct": -3.66,
+          "ma200": 7372.76,
+          "dist_ma200_pct": -1.56,
           "above_ma200": false,
-          "rsi_14": 43.59,
+          "rsi_14": 43.64,
           "high_52w": 7818.93,
-          "drawdown_from_52w_high_pct": -7.19,
+          "drawdown_from_52w_high_pct": -7.17,
           "realized_vol_20d_pct": 26.7
         }
       },
       "^NDX": {
         "symbol": "^NDX",
-        "close": 26691.38,
-        "prev_close": 26454.18,
-        "daily_change_pct": 0.9,
-        "trading_date": "2026-12-08",
+        "close": 26852.44,
+        "prev_close": 26691.38,
+        "daily_change_pct": 0.6,
+        "trading_date": "2026-12-09",
         "status": "OK",
         "name": "Nasdaq 100",
         "technicals": {
-          "ma50": 28548.11,
-          "dist_ma50_pct": -6.5,
-          "ma200": 28178.95,
-          "dist_ma200_pct": -5.28,
+          "ma50": 28478.37,
+          "dist_ma50_pct": -5.71,
+          "ma200": 28188.33,
+          "dist_ma200_pct": -4.74,
           "above_ma200": false,
-          "rsi_14": 44.38,
+          "rsi_14": 45.77,
           "high_52w": 31224.47,
-          "drawdown_from_52w_high_pct": -14.52,
-          "realized_vol_20d_pct": 40.66
+          "drawdown_from_52w_high_pct": -14.0,
+          "realized_vol_20d_pct": 40.73
         }
       },
       "^SOX": {
         "symbol": "^SOX",
-        "close": 8933.82,
-        "prev_close": 8991.85,
-        "daily_change_pct": -0.65,
-        "trading_date": "2026-12-08",
+        "close": 9228.14,
+        "prev_close": 8933.82,
+        "daily_change_pct": 3.29,
+        "trading_date": "2026-12-09",
         "status": "OK",
         "name": "PHLX Semiconductor (SOX)",
         "technicals": {
-          "ma50": 10740.06,
-          "dist_ma50_pct": -16.82,
-          "ma200": 10985.17,
-          "dist_ma200_pct": -18.67,
+          "ma50": 10672.04,
+          "dist_ma50_pct": -13.53,
+          "ma200": 10989.65,
+          "dist_ma200_pct": -16.03,
           "above_ma200": false,
-          "rsi_14": 41.39,
+          "rsi_14": 44.66,
           "high_52w": 14634.72,
-          "drawdown_from_52w_high_pct": -38.95,
-          "realized_vol_20d_pct": 87.66
+          "drawdown_from_52w_high_pct": -36.94,
+          "realized_vol_20d_pct": 88.66
         }
       }
     },
     "rates_fx": {
       "^TNX": {
         "symbol": "^TNX",
-        "close": 5.004,
+        "close": 4.937,
         "prev_close": 5.004,
-        "daily_change_pct": 0.0,
-        "trading_date": "2026-12-08",
+        "daily_change_pct": -1.34,
+        "trading_date": "2026-12-09",
         "status": "OK",
         "name": "US 10Y Treasury Yield (%)"
       },
       "DX-Y.NYB": {
         "symbol": "DX-Y.NYB",
-        "close": 104.75,
-        "prev_close": 104.64,
-        "daily_change_pct": 0.11,
-        "trading_date": "2026-12-08",
+        "close": 104.58,
+        "prev_close": 104.74,
+        "daily_change_pct": -0.15,
+        "trading_date": "2026-12-09",
         "status": "OK",
         "name": "US Dollar Index (DXY)"
       },
       "JPY=X": {
         "symbol": "JPY=X",
-        "close": 160.714,
-        "prev_close": 160.74,
-        "daily_change_pct": -0.02,
-        "trading_date": "2026-12-08",
+        "close": 161.07,
+        "prev_close": 160.332,
+        "daily_change_pct": 0.46,
+        "trading_date": "2026-12-09",
         "status": "OK",
         "name": "USD/JPY"
       }
@@ -143,28 +144,28 @@
     "commodities_crypto": {
       "GC=F": {
         "symbol": "GC=F",
-        "close": 3777.0,
-        "prev_close": 3784.8,
-        "daily_change_pct": -0.21,
-        "trading_date": "2026-12-08",
+        "close": 3860.2,
+        "prev_close": 3797.1,
+        "daily_change_pct": 1.66,
+        "trading_date": "2026-12-09",
         "status": "OK",
         "name": "Gold Futures (USD/oz)"
       },
       "CL=F": {
         "symbol": "CL=F",
-        "close": 82.15,
-        "prev_close": 81.59,
-        "daily_change_pct": 0.69,
-        "trading_date": "2026-12-08",
+        "close": 82.35,
+        "prev_close": 82.29,
+        "daily_change_pct": 0.07,
+        "trading_date": "2026-12-09",
         "status": "OK",
         "name": "WTI Crude Oil (USD/bbl)"
       },
       "BTC-USD": {
         "symbol": "BTC-USD",
-        "close": 47263.49,
-        "prev_close": 47403.43,
-        "daily_change_pct": -0.3,
-        "trading_date": "2026-12-08",
+        "close": 50497.17,
+        "prev_close": 47297.52,
+        "daily_change_pct": 6.76,
+        "trading_date": "2026-12-09",
         "status": "OK",
         "name": "Bitcoin (USD)"
       }
@@ -173,30 +174,30 @@
       "BAMLH0A0HYM2": {
         "series_id": "BAMLH0A0HYM2",
         "name": "ICE BofA US High Yield OAS (%)",
-        "value_pct": 3.63,
-        "as_of_date": "2026-12-07",
-        "change_5obs_bps": 3.0,
-        "change_20obs_bps": 29.0,
+        "value_pct": 3.6,
+        "as_of_date": "2026-12-08",
+        "change_5obs_bps": 9.0,
+        "change_20obs_bps": 30.0,
         "status": "OK",
         "stress_level": "ELEVATED"
       },
       "T10Y2Y": {
         "series_id": "T10Y2Y",
         "name": "US 10Y-2Y Treasury Spread (%)",
-        "value_pct": 0.18,
-        "as_of_date": "2026-12-08",
-        "change_5obs_bps": -4.0,
-        "change_20obs_bps": -17.0,
+        "value_pct": 0.14,
+        "as_of_date": "2026-12-09",
+        "change_5obs_bps": -7.0,
+        "change_20obs_bps": -18.0,
         "status": "OK",
         "is_inverted": false
       },
       "T10Y3M": {
         "series_id": "T10Y3M",
         "name": "US 10Y-3M Treasury Spread (%)",
-        "value_pct": 0.64,
-        "as_of_date": "2026-12-08",
-        "change_5obs_bps": -10.0,
-        "change_20obs_bps": -3.0,
+        "value_pct": 0.54,
+        "as_of_date": "2026-12-09",
+        "change_5obs_bps": -20.0,
+        "change_20obs_bps": -10.0,
         "status": "OK",
         "is_inverted": false
       }
@@ -206,44 +207,44 @@
     "rsp_vs_spy": {
       "pair": "RSP/SPY",
       "name": "Equal-Weight Market Breadth",
-      "as_of_date": "2026-12-08",
-      "ratio": 0.3007,
-      "change_5d_pct": 1.65,
-      "change_20d_pct": 2.42,
-      "dist_ma50_pct": 4.62,
+      "as_of_date": "2026-12-09",
+      "ratio": 0.3012,
+      "change_5d_pct": 1.32,
+      "change_20d_pct": 2.25,
+      "dist_ma50_pct": 4.6,
       "trend_20d": "OUTPERFORMING",
       "status": "OK"
     },
     "smh_vs_spy": {
       "pair": "SMH/SPY",
       "name": "Semiconductor Relative Strength",
-      "as_of_date": "2026-12-08",
-      "ratio": 0.5838,
-      "change_5d_pct": -7.63,
-      "change_20d_pct": -9.84,
-      "dist_ma50_pct": -14.95,
+      "as_of_date": "2026-12-09",
+      "ratio": 0.6013,
+      "change_5d_pct": -2.45,
+      "change_20d_pct": -6.77,
+      "dist_ma50_pct": -11.92,
       "trend_20d": "UNDERPERFORMING",
       "status": "OK"
     },
     "xlu_vs_spy": {
       "pair": "XLU/SPY",
       "name": "Utilities Defensive Rotation",
-      "as_of_date": "2026-12-08",
-      "ratio": 0.0604,
-      "change_5d_pct": 1.63,
-      "change_20d_pct": 3.74,
-      "dist_ma50_pct": 6.23,
+      "as_of_date": "2026-12-09",
+      "ratio": 0.0603,
+      "change_5d_pct": 0.16,
+      "change_20d_pct": 3.45,
+      "dist_ma50_pct": 5.86,
       "trend_20d": "OUTPERFORMING",
       "status": "OK"
     },
     "xlp_vs_spy": {
       "pair": "XLP/SPY",
       "name": "Consumer Staples Defensive Rotation",
-      "as_of_date": "2026-12-08",
-      "ratio": 0.127,
-      "change_5d_pct": 3.67,
-      "change_20d_pct": 5.16,
-      "dist_ma50_pct": 7.89,
+      "as_of_date": "2026-12-09",
+      "ratio": 0.1261,
+      "change_5d_pct": 1.64,
+      "change_20d_pct": 3.88,
+      "dist_ma50_pct": 6.8,
       "trend_20d": "OUTPERFORMING",
       "status": "OK"
     }
@@ -251,115 +252,115 @@
   "tw_market": {
     "index": {
       "symbol": "^TWII",
-      "close": 38976.81,
-      "prev_close": 38886.28,
-      "daily_change_pct": 0.23,
-      "trading_date": "2026-12-08",
+      "close": 38633.29,
+      "prev_close": 38976.81,
+      "daily_change_pct": -0.88,
+      "trading_date": "2026-12-09",
       "status": "OK",
       "technicals": {
-        "ma50": 44007.06,
-        "dist_ma50_pct": -11.43,
-        "ma200": 41995.94,
-        "dist_ma200_pct": -7.19,
+        "ma50": 43816.58,
+        "dist_ma50_pct": -11.83,
+        "ma200": 42030.19,
+        "dist_ma200_pct": -8.08,
         "above_ma200": false,
-        "rsi_14": 41.94,
+        "rsi_14": 40.94,
         "high_52w": 49822.55,
-        "drawdown_from_52w_high_pct": -21.77,
-        "realized_vol_20d_pct": 62.31
+        "drawdown_from_52w_high_pct": -22.46,
+        "realized_vol_20d_pct": 60.49
       },
       "source_reconciled": "TWSE_MI_INDEX"
     },
     "quotes": {
       "2330.TW": {
         "symbol": "2330.TW",
-        "close": 2130.0,
-        "prev_close": 2140.0,
+        "close": 2120.0,
+        "prev_close": 2130.0,
         "daily_change_pct": -0.47,
-        "trading_date": "2026-12-08",
+        "trading_date": "2026-12-09",
         "status": "OK",
         "technicals": {
-          "ma50": 2334.3,
-          "dist_ma50_pct": -8.75,
-          "ma200": 2255.72,
-          "dist_ma200_pct": -5.57,
+          "ma50": 2327.2,
+          "dist_ma50_pct": -8.9,
+          "ma200": 2257.25,
+          "dist_ma200_pct": -6.08,
           "above_ma200": false,
-          "rsi_14": 41.62,
+          "rsi_14": 41.01,
           "high_52w": 2585.0,
-          "drawdown_from_52w_high_pct": -17.6,
-          "realized_vol_20d_pct": 59.9
+          "drawdown_from_52w_high_pct": -17.99,
+          "realized_vol_20d_pct": 56.79
         }
       },
       "0050.TW": {
         "symbol": "0050.TW",
-        "close": 91.3,
-        "prev_close": 91.65,
-        "daily_change_pct": -0.38,
-        "trading_date": "2026-12-08",
+        "close": 90.45,
+        "prev_close": 91.3,
+        "daily_change_pct": -0.93,
+        "trading_date": "2026-12-09",
         "status": "OK",
         "technicals": {
-          "ma50": 102.68,
-          "dist_ma50_pct": -11.08,
-          "ma200": 97.54,
-          "dist_ma200_pct": -6.39,
+          "ma50": 102.24,
+          "dist_ma50_pct": -11.53,
+          "ma200": 97.62,
+          "dist_ma200_pct": -7.34,
           "above_ma200": false,
-          "rsi_14": 41.99,
+          "rsi_14": 40.97,
           "high_52w": 116.5,
-          "drawdown_from_52w_high_pct": -21.63,
-          "realized_vol_20d_pct": 65.81
+          "drawdown_from_52w_high_pct": -22.36,
+          "realized_vol_20d_pct": 64.21
         },
         "source_reconciled": "TWSE_MI_INDEX"
       },
       "00631L.TW": {
         "symbol": "00631L.TW",
-        "close": 24.68,
-        "prev_close": 24.7,
-        "daily_change_pct": -0.08,
-        "trading_date": "2026-12-08",
+        "close": 24.15,
+        "prev_close": 24.68,
+        "daily_change_pct": -2.15,
+        "trading_date": "2026-12-09",
         "status": "OK",
         "technicals": {
-          "ma50": 32.52,
-          "dist_ma50_pct": -24.11,
-          "ma200": 31.56,
-          "dist_ma200_pct": -21.81,
+          "ma50": 32.23,
+          "dist_ma50_pct": -25.06,
+          "ma200": 31.58,
+          "dist_ma200_pct": -23.53,
           "above_ma200": false,
-          "rsi_14": 40.85,
+          "rsi_14": 39.78,
           "high_52w": 41.89,
-          "drawdown_from_52w_high_pct": -41.08,
-          "realized_vol_20d_pct": 134.69
+          "drawdown_from_52w_high_pct": -42.35,
+          "realized_vol_20d_pct": 131.2
         },
         "source_reconciled": "TWSE_MI_INDEX"
       }
     },
     "taiex_pullback_analysis": {
       "peak_reference": 49822.0,
-      "current_taiex": 38976.81,
-      "trading_date": "2026-12-08",
-      "current_drawdown_from_peak_pct": -21.77,
+      "current_taiex": 38633.29,
+      "trading_date": "2026-12-09",
+      "current_drawdown_from_peak_pct": -22.46,
       "scenarios": [
         {
           "drawdown_pct": -32.0,
           "target_index_level": 33878.96,
-          "gap_to_target_pct": -13.08,
+          "gap_to_target_pct": -12.31,
           "target_reached": false
         },
         {
           "drawdown_pct": -35.0,
           "target_index_level": 32384.3,
-          "gap_to_target_pct": -16.91,
+          "gap_to_target_pct": -16.18,
           "target_reached": false
         },
         {
           "drawdown_pct": -40.0,
           "target_index_level": 29893.2,
-          "gap_to_target_pct": -23.31,
+          "gap_to_target_pct": -22.62,
           "target_reached": false
         }
       ]
     },
     "tsmc_target_zone_analysis": {
       "symbol": "2330.TW",
-      "current_close_twd": 2130.0,
-      "trading_date": "2026-12-08",
+      "current_close_twd": 2120.0,
+      "trading_date": "2026-12-09",
       "zones": {
         "conservative": {
           "target_price_twd": null,
@@ -376,23 +377,30 @@
     "institutional_flows": {
       "unit": "100M_TWD (億台幣)",
       "status": "OK",
-      "as_of_date": "2026-12-08",
+      "as_of_date": "2026-12-09",
       "latest": {
-        "date": "2026-12-08",
-        "foreign_net_100m_twd": -249.46,
-        "trust_net_100m_twd": -50.83,
-        "dealer_net_100m_twd": 18.16,
-        "total_net_100m_twd": -282.13
+        "date": "2026-12-09",
+        "foreign_net_100m_twd": -357.31,
+        "trust_net_100m_twd": 21.49,
+        "dealer_net_100m_twd": -17.56,
+        "total_net_100m_twd": -353.37
       },
       "cumulative_5d_100m_twd": {
         "trading_days_count": 5,
-        "foreign_net_100m_twd": -427.61,
-        "trust_net_100m_twd": 97.43,
-        "dealer_net_100m_twd": -48.16,
-        "total_net_100m_twd": -378.33
+        "foreign_net_100m_twd": -782.25,
+        "trust_net_100m_twd": 69.78,
+        "dealer_net_100m_twd": -8.77,
+        "total_net_100m_twd": -721.22
       },
-      "foreign_consecutive_days": -3,
+      "foreign_consecutive_days": -4,
       "history_5d": [
+        {
+          "date": "2026-12-09",
+          "foreign_net_100m_twd": -357.31,
+          "trust_net_100m_twd": 21.49,
+          "dealer_net_100m_twd": -17.56,
+          "total_net_100m_twd": -353.37
+        },
         {
           "date": "2026-12-08",
           "foreign_net_100m_twd": -249.46,
@@ -420,13 +428,6 @@
           "trust_net_100m_twd": 92.32,
           "dealer_net_100m_twd": 72.3,
           "total_net_100m_twd": 508.39
-        },
-        {
-          "date": "2026-12-02",
-          "foreign_net_100m_twd": -2.67,
-          "trust_net_100m_twd": 49.14,
-          "dealer_net_100m_twd": -56.95,
-          "total_net_100m_twd": -10.48
         }
       ],
       "source": "TWSE Official API (BFI82U)"
@@ -436,157 +437,157 @@
     "quotes": {
       "TSM": {
         "symbol": "TSM",
-        "close": 337.64,
-        "prev_close": 340.8,
-        "daily_change_pct": -0.93,
-        "trading_date": "2026-12-08",
+        "close": 341.43,
+        "prev_close": 337.64,
+        "daily_change_pct": 1.12,
+        "trading_date": "2026-12-09",
         "status": "OK",
         "technicals": {
-          "ma50": 404.61,
-          "dist_ma50_pct": -16.55,
-          "ma200": 403.23,
-          "dist_ma200_pct": -16.27,
+          "ma50": 402.3,
+          "dist_ma50_pct": -15.13,
+          "ma200": 403.01,
+          "dist_ma200_pct": -15.28,
           "above_ma200": false,
-          "rsi_14": 39.48,
+          "rsi_14": 40.8,
           "high_52w": 485.8,
-          "drawdown_from_52w_high_pct": -30.5,
-          "realized_vol_20d_pct": 79.81
+          "drawdown_from_52w_high_pct": -29.72,
+          "realized_vol_20d_pct": 79.48
         }
       },
       "NVDA": {
         "symbol": "NVDA",
-        "close": 129.86,
-        "prev_close": 130.87,
-        "daily_change_pct": -0.77,
-        "trading_date": "2026-12-08",
+        "close": 132.82,
+        "prev_close": 129.86,
+        "daily_change_pct": 2.28,
+        "trading_date": "2026-12-09",
         "status": "OK",
         "technicals": {
-          "ma50": 190.85,
-          "dist_ma50_pct": -31.96,
-          "ma200": 201.17,
-          "dist_ma200_pct": -35.45,
+          "ma50": 188.96,
+          "dist_ma50_pct": -29.71,
+          "ma200": 200.87,
+          "dist_ma200_pct": -33.88,
           "above_ma200": false,
-          "rsi_14": 31.47,
+          "rsi_14": 33.72,
           "high_52w": 239.24,
-          "drawdown_from_52w_high_pct": -45.72,
-          "realized_vol_20d_pct": 137.09
+          "drawdown_from_52w_high_pct": -44.48,
+          "realized_vol_20d_pct": 136.7
         }
       },
       "AVGO": {
         "symbol": "AVGO",
-        "close": 312.04,
-        "prev_close": 310.22,
-        "daily_change_pct": 0.59,
-        "trading_date": "2026-12-08",
+        "close": 316.37,
+        "prev_close": 312.04,
+        "daily_change_pct": 1.39,
+        "trading_date": "2026-12-09",
         "status": "OK",
         "technicals": {
-          "ma50": 335.8,
-          "dist_ma50_pct": -7.08,
-          "ma200": 367.01,
-          "dist_ma200_pct": -14.98,
+          "ma50": 335.03,
+          "dist_ma50_pct": -5.57,
+          "ma200": 366.96,
+          "dist_ma200_pct": -13.79,
           "above_ma200": false,
-          "rsi_14": 44.62,
+          "rsi_14": 46.22,
           "high_52w": 481.57,
-          "drawdown_from_52w_high_pct": -35.2,
-          "realized_vol_20d_pct": 74.92
+          "drawdown_from_52w_high_pct": -34.3,
+          "realized_vol_20d_pct": 73.7
         }
       },
       "GOOG": {
         "symbol": "GOOG",
-        "close": 280.06,
-        "prev_close": 283.98,
-        "daily_change_pct": -1.38,
-        "trading_date": "2026-12-08",
+        "close": 278.59,
+        "prev_close": 280.06,
+        "daily_change_pct": -0.52,
+        "trading_date": "2026-12-09",
         "status": "OK",
         "technicals": {
-          "ma50": 306.13,
-          "dist_ma50_pct": -8.52,
-          "ma200": 333.23,
-          "dist_ma200_pct": -15.96,
+          "ma50": 304.96,
+          "dist_ma50_pct": -8.65,
+          "ma200": 333.07,
+          "dist_ma200_pct": -16.36,
           "above_ma200": false,
-          "rsi_14": 44.0,
+          "rsi_14": 43.14,
           "high_52w": 399.04,
-          "drawdown_from_52w_high_pct": -29.82,
-          "realized_vol_20d_pct": 44.21
+          "drawdown_from_52w_high_pct": -30.18,
+          "realized_vol_20d_pct": 44.23
         }
       },
       "TSLA": {
         "symbol": "TSLA",
-        "close": 364.7,
-        "prev_close": 368.12,
-        "daily_change_pct": -0.93,
-        "trading_date": "2026-12-08",
+        "close": 349.02,
+        "prev_close": 364.7,
+        "daily_change_pct": -4.3,
+        "trading_date": "2026-12-09",
         "status": "OK",
         "technicals": {
-          "ma50": 382.34,
-          "dist_ma50_pct": -4.61,
-          "ma200": 380.76,
-          "dist_ma200_pct": -4.22,
+          "ma50": 382.27,
+          "dist_ma50_pct": -8.7,
+          "ma200": 380.46,
+          "dist_ma200_pct": -8.26,
           "above_ma200": false,
-          "rsi_14": 42.19,
+          "rsi_14": 38.35,
           "high_52w": 489.88,
-          "drawdown_from_52w_high_pct": -25.55,
-          "realized_vol_20d_pct": 71.44
+          "drawdown_from_52w_high_pct": -28.75,
+          "realized_vol_20d_pct": 72.94
         }
       },
       "INTC": {
         "symbol": "INTC",
-        "close": 55.35,
-        "prev_close": 55.64,
-        "daily_change_pct": -0.52,
-        "trading_date": "2026-12-08",
+        "close": 57.55,
+        "prev_close": 55.35,
+        "daily_change_pct": 3.97,
+        "trading_date": "2026-12-09",
         "status": "OK",
         "technicals": {
-          "ma50": 78.1,
-          "dist_ma50_pct": -29.13,
-          "ma200": 88.19,
-          "dist_ma200_pct": -37.24,
+          "ma50": 76.93,
+          "dist_ma50_pct": -25.19,
+          "ma200": 88.25,
+          "dist_ma200_pct": -34.79,
           "above_ma200": false,
-          "rsi_14": 39.76,
+          "rsi_14": 42.94,
           "high_52w": 140.94,
-          "drawdown_from_52w_high_pct": -60.73,
-          "realized_vol_20d_pct": 96.2
+          "drawdown_from_52w_high_pct": -59.17,
+          "realized_vol_20d_pct": 97.01
         }
       },
       "BWXT": {
         "symbol": "BWXT",
-        "close": 131.35,
-        "prev_close": 129.59,
-        "daily_change_pct": 1.36,
-        "trading_date": "2026-12-08",
+        "close": 135.13,
+        "prev_close": 131.35,
+        "daily_change_pct": 2.88,
+        "trading_date": "2026-12-09",
         "status": "OK",
         "technicals": {
-          "ma50": 128.98,
-          "dist_ma50_pct": 1.84,
-          "ma200": 174.16,
-          "dist_ma200_pct": -24.58,
+          "ma50": 128.92,
+          "dist_ma50_pct": 4.82,
+          "ma200": 173.81,
+          "dist_ma200_pct": -22.25,
           "above_ma200": false,
-          "rsi_14": 57.78,
+          "rsi_14": 61.46,
           "high_52w": 238.42,
-          "drawdown_from_52w_high_pct": -44.91,
-          "realized_vol_20d_pct": 49.55
+          "drawdown_from_52w_high_pct": -43.32,
+          "realized_vol_20d_pct": 50.21
         }
       }
     },
     "fx_usd_twd": {
       "symbol": "TWD=X",
-      "close": 32.959,
-      "prev_close": 33.0398,
-      "daily_change_pct": -0.24,
-      "trading_date": "2026-12-08",
+      "close": 32.998,
+      "prev_close": 32.9648,
+      "daily_change_pct": 0.1,
+      "trading_date": "2026-12-09",
       "status": "OK"
     }
   },
   "arbitrage_2330_tsm": {
-    "tw_2330_close_twd": 2130.0,
-    "tsm_adr_close_usd": 337.64,
-    "usd_twd_rate": 32.959,
+    "tw_2330_close_twd": 2120.0,
+    "tsm_adr_close_usd": 341.43,
+    "usd_twd_rate": 32.998,
     "adr_conversion_ratio": 5.0,
-    "tsm_implied_twd": 2225.66,
-    "premium_discount_pct": 4.49,
-    "tw_trading_date": "2026-12-08",
-    "us_trading_date": "2026-12-08",
-    "fx_trading_date": "2026-12-08",
+    "tsm_implied_twd": 2253.3,
+    "premium_discount_pct": 6.29,
+    "tw_trading_date": "2026-12-09",
+    "us_trading_date": "2026-12-09",
+    "fx_trading_date": "2026-12-09",
     "is_same_trading_date": true,
     "date_alignment_status": "SAME_TRADING_DATE"
   },
