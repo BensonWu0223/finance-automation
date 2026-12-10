@@ -38,9 +38,9 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add output/daily_quant_snapshot.json
+          git add output/daily_quant_snapshot.json output/history_log.jsonl
           if git diff --cached --quiet; then
-            echo "No changes in output/daily_quant_snapshot.json; skipping commit."
+            echo "No changes in output files; skipping commit."
           else
             git commit -m "chore(data): update daily quant snapshot"
             git push origin HEAD:main

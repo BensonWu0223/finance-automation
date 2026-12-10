@@ -45,6 +45,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PORTFOLIO_STATE_PATH = PROJECT_ROOT / "data" / "portfolio_state.json"
 OUTPUT_DIR = PROJECT_ROOT / "output"
 OUTPUT_SNAPSHOT_PATH = OUTPUT_DIR / "daily_quant_snapshot.json"
+HISTORY_LOG_PATH = OUTPUT_DIR / "history_log.jsonl"
+MAX_HISTORY_DAYS = 30
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
 
@@ -1762,6 +1764,271 @@ def collect_upcoming_earnings(
     return events
 
 
+def load_history_log(path: Path) -> list[dict[str, Any]]:
+    """Load recent daily summary records from JSONL history log."""
+    if not path.is_file():
+        return []
+    records: list[dict[str, Any]] = []
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+            if isinstance(obj, dict) and obj.get("date"):
+                records.append(obj)
+        except json.JSONDecodeError:
+            continue
+    records.sort(key=lambda r: str(r.get("date", "")))
+    return records
+
+
+def save_history_log(path: Path, records: list[dict[str, Any]], max_days: int = MAX_HISTORY_DAYS) -> None:
+    """Persist deduplicated rolling history records (latest entry per date, capped at max_days)."""
+    by_date: dict[str, dict[str, Any]] = {}
+    for rec in records:
+        dt = str(rec.get("date", "")).strip()
+        if dt:
+            by_date[dt] = rec
+    ordered = [by_date[k] for k in sorted(by_date.keys())[-max_days:]]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as f:
+        for rec in ordered:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def compute_entry_checklist(
+    market_regime: dict[str, Any],
+    taiex_pullback: dict[str, Any],
+    tw_flows: dict[str, Any],
+    entry_engine: dict[str, Any],
+    upcoming_earnings_30d: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Deterministic 4-item Entry Checklist for objective buy/wait decisions."""
+    signal = market_regime["signal"]
+    vts_ratio = safe_float(
+        market_regime["indicators"]["vix_term_structure"].get("ratio_vix_to_vix3m")
+    )
+    vts_state = market_regime["indicators"]["vix_term_structure"].get("state")
+
+    tw_tiers_reached = entry_engine["tw_pool_plan"].get("taiex_tiers_reached_pct") or []
+    taiex_dd = safe_float(taiex_pullback.get("current_drawdown_from_peak_pct"))
+    c1_pass = len(tw_tiers_reached) > 0
+
+    c2_pass = bool(vts_ratio is not None and vts_ratio < 1.0)
+
+    foreign_streak = tw_flows.get("foreign_consecutive_days")
+    c3_pass = bool(foreign_streak is not None and foreign_streak > -3)
+
+    near_earnings = [e for e in upcoming_earnings_30d if e.get("days_to_earnings", 99) <= 3]
+    c4_pass = len(near_earnings) == 0
+
+    items = [
+        {
+            "id": "pullback_zone",
+            "label": "大盤達校準回檔區間 (-15% / -22% / -30%)",
+            "passed": c1_pass,
+            "detail": (
+                f"已達 {tw_tiers_reached}（目前回檔 {taiex_dd}%）"
+                if c1_pass
+                else f"尚未達標（目前回檔 {taiex_dd}%，需達 -15%）"
+            ),
+        },
+        {
+            "id": "vix_curve_normal",
+            "label": "恐慌曲線未倒掛 (VIX/VIX3M < 1.0)",
+            "passed": c2_pass,
+            "detail": (
+                f"比值 {vts_ratio}（{vts_state}，非急跌踩踏）"
+                if c2_pass
+                else f"比值 {vts_ratio}（{vts_state}，避免接飛刀）"
+            ),
+        },
+        {
+            "id": "foreign_flow_stabilized",
+            "label": "外資現貨停止連續重賣 (非連賣 >= 3 天)",
+            "passed": c3_pass,
+            "detail": (
+                f"外資近況：{foreign_streak:+d} 日"
+                if foreign_streak is not None
+                else "外資籌碼資料缺漏"
+            ),
+        },
+        {
+            "id": "no_imminent_earnings",
+            "label": "核心觀察股非財報前 3 天內",
+            "passed": c4_pass,
+            "detail": (
+                "無 3 天內即刻財報干擾"
+                if c4_pass
+                else "即將開獎：" + ", ".join(f"{e['symbol']}({e['days_to_earnings']}d)" for e in near_earnings)
+            ),
+        },
+    ]
+
+    passed_count = sum(1 for it in items if it["passed"])
+    total_count = len(items)
+
+    # Also summarize US stocks currently in calibrated buy zones (-20/-30/-40%)
+    us_in_zone = [
+        sym
+        for sym, sz in entry_engine["us_pool_plan"]["per_symbol_sizing"].items()
+        if sz.get("deepest_tier_reached_pct") is not None
+    ]
+
+    if signal == "RED" or not c2_pass:
+        subject_tag = "🔴警戒"
+        one_line_action = "恐慌警戒期：嚴禁槓桿，抱緊現金等待恐慌退潮再分批"
+    elif passed_count == total_count:
+        subject_tag = "🔔觸發"
+        one_line_action = "4/4 條件全數達標：可依波動率上限啟動第一批分批掛單"
+    elif passed_count >= 3:
+        subject_tag = "🟡留意"
+        one_line_action = f"{passed_count}/4 達標：接近進場門檻，先續抱現金盯最後一格條件"
+    else:
+        subject_tag = "🟡觀望"
+        one_line_action = f"{passed_count}/4 達標：今天不用動作，續抱 100% 現金安心觀望"
+
+    return {
+        "passed_count": passed_count,
+        "total_count": total_count,
+        "score_label": f"{passed_count} / {total_count}",
+        "all_passed": passed_count == total_count,
+        "subject_tag": subject_tag,
+        "one_line_action": one_line_action,
+        "us_symbols_in_buy_zone": us_in_zone,
+        "items": items,
+    }
+
+
+def build_state_memory_and_deltas(
+    today_date_iso: str,
+    market_regime: dict[str, Any],
+    fred_data: dict[str, Any],
+    taiex_pullback: dict[str, Any],
+    tw_flows: dict[str, Any],
+    taifex: dict[str, Any],
+    checklist: dict[str, Any],
+    history_records: list[dict[str, Any]],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Build today's compact history record and compute deltas vs the previous recorded day."""
+    hy = fred_data.get("BAMLH0A0HYM2") or {}
+    tx = taifex.get("tx_futures_oi") or {}
+    pc = taifex.get("txo_put_call_ratio") or {}
+    vix_ind = market_regime["indicators"]["vix"]
+    vts_ind = market_regime["indicators"]["vix_term_structure"]
+
+    today_rec = {
+        "date": today_date_iso,
+        "signal": market_regime["signal"],
+        "vix": vix_ind.get("value"),
+        "vix_ratio": vts_ind.get("ratio_vix_to_vix3m"),
+        "vix_state": vts_ind.get("state"),
+        "tw_margin_ratio": market_regime["indicators"]["tw_margin_ratio"].get("value_pct"),
+        "hy_oas_pct": hy.get("value_pct"),
+        "hy_oas_pctl": hy.get("percentile_1y_pct"),
+        "taiex_close": taiex_pullback.get("current_taiex"),
+        "taiex_dd_pct": taiex_pullback.get("current_drawdown_from_peak_pct"),
+        "foreign_spot_100m": (tw_flows.get("latest") or {}).get("foreign_net_100m_twd"),
+        "foreign_streak": tw_flows.get("foreign_consecutive_days"),
+        "tx_foreign_oi": tx.get("foreign_net_oi_contracts"),
+        "put_call_oi_ratio": pc.get("put_call_oi_ratio_pct"),
+        "checklist_passed": checklist["passed_count"],
+    }
+
+    prior_records = [r for r in history_records if str(r.get("date", "")) < today_date_iso]
+    prev_rec = prior_records[-1] if prior_records else None
+
+    # Count consecutive recorded days in current regime signal (including today)
+    days_in_regime = 1
+    for rec in reversed(prior_records):
+        if rec.get("signal") == today_rec["signal"]:
+            days_in_regime += 1
+        else:
+            break
+
+    def _diff(cur: Any, prev: Any, digits: int = 2) -> float | None:
+        c = safe_float(cur)
+        p = safe_float(prev)
+        if c is None or p is None:
+            return None
+        return round(c - p, digits)
+
+    new_changes: list[str] = []
+    unchanged_notes: list[str] = []
+    deltas: dict[str, Any] = {}
+
+    if prev_rec is None:
+        new_changes.append("首日建立 30 天狀態記憶基準，明日起將自動追蹤昨日→今日轉折。")
+    else:
+        deltas = {
+            "vix_delta": _diff(today_rec["vix"], prev_rec.get("vix"), 2),
+            "vix_ratio_delta": _diff(today_rec["vix_ratio"], prev_rec.get("vix_ratio"), 4),
+            "tw_margin_ratio_delta": _diff(today_rec["tw_margin_ratio"], prev_rec.get("tw_margin_ratio"), 2),
+            "hy_oas_bps_delta": (
+                round((today_rec["hy_oas_pct"] - prev_rec["hy_oas_pct"]) * 100.0, 1)
+                if safe_float(today_rec["hy_oas_pct"]) is not None and safe_float(prev_rec.get("hy_oas_pct")) is not None
+                else None
+            ),
+            "taiex_dd_delta": _diff(today_rec["taiex_dd_pct"], prev_rec.get("taiex_dd_pct"), 2),
+            "tx_foreign_oi_delta": (
+                int(today_rec["tx_foreign_oi"] - prev_rec["tx_foreign_oi"])
+                if today_rec["tx_foreign_oi"] is not None and prev_rec.get("tx_foreign_oi") is not None
+                else None
+            ),
+            "checklist_delta": (
+                int(today_rec["checklist_passed"] - prev_rec["checklist_passed"])
+                if prev_rec.get("checklist_passed") is not None
+                else None
+            ),
+        }
+
+        if today_rec["signal"] != prev_rec.get("signal"):
+            new_changes.append(f"熔斷燈號切換：{prev_rec.get('signal')} → {today_rec['signal']}")
+        else:
+            unchanged_notes.append(f"熔斷燈號維持 {today_rec['signal']}（連續第 {days_in_regime} 個紀錄日）")
+
+        if today_rec["vix_state"] != prev_rec.get("vix_state"):
+            new_changes.append(f"VIX 期限結構切換：{prev_rec.get('vix_state')} → {today_rec['vix_state']}")
+
+        if deltas["checklist_delta"] not in (None, 0):
+            new_changes.append(
+                f"出手清單進度變動：{prev_rec.get('checklist_passed')}/4 → {today_rec['checklist_passed']}/4"
+            )
+        else:
+            unchanged_notes.append(f"出手清單維持 {today_rec['checklist_passed']}/4")
+
+        if deltas["vix_delta"] is not None and abs(deltas["vix_delta"]) >= 1.5:
+            new_changes.append(f"VIX 單日明顯變動：{deltas['vix_delta']:+.2f}（現值 {today_rec['vix']}）")
+
+        if deltas["tx_foreign_oi_delta"] is not None and abs(deltas["tx_foreign_oi_delta"]) >= 3000:
+            new_changes.append(
+                f"外資台指期未平倉顯著變動：{deltas['tx_foreign_oi_delta']:+,d} 口（現值 {today_rec['tx_foreign_oi']:+,d} 口）"
+            )
+
+        if deltas["hy_oas_bps_delta"] is not None and abs(deltas["hy_oas_bps_delta"]) >= 10.0:
+            new_changes.append(f"高收益債利差變動：{deltas['hy_oas_bps_delta']:+.1f} bps")
+
+    is_quiet_day = (
+        prev_rec is not None
+        and len(new_changes) == 0
+        and not checklist["all_passed"]
+        and not market_regime["rapid_spike_alerts"].get("vix_5d_surge_ge_25pct")
+    )
+
+    memory_out = {
+        "snapshot_date_tpe": today_date_iso,
+        "prev_snapshot_date_tpe": prev_rec.get("date") if prev_rec else None,
+        "days_in_current_regime": days_in_regime,
+        "is_quiet_day": is_quiet_day,
+        "deltas_vs_prev": deltas,
+        "new_changes_today": new_changes,
+        "unchanged_items": unchanged_notes,
+        "history_days_stored": min(MAX_HISTORY_DAYS, len(prior_records) + 1),
+    }
+    return today_rec, memory_out
+
+
 def validate_pool_allocation(
     pool_name: str,
     pool_data: dict[str, Any],
@@ -2125,7 +2392,7 @@ def run_pipeline() -> dict[str, Any]:
     # --- Module 5: Market Breadth & Sector Rotation ---
     market_breadth_rotation = compute_market_breadth_rotation(yf_series, alerts)
 
-    # --- Module 6: Backtest-Calibrated Entry & Vol-Targeted Sizing Engine ---
+    # --- Module 6: Backtest-Calibrated Entry, Checklist & State Memory ---
     entry_action_engine = compute_entry_action_engine(
         market_regime=market_regime,
         tw_pool=tw_pool,
@@ -2135,6 +2402,25 @@ def run_pipeline() -> dict[str, Any]:
         us_quotes=us_quotes,
         tw_flows=tw_institutional_flows,
     )
+    entry_checklist = compute_entry_checklist(
+        market_regime=market_regime,
+        taiex_pullback=taiex_pullback_analysis,
+        tw_flows=tw_institutional_flows,
+        entry_engine=entry_action_engine,
+        upcoming_earnings_30d=upcoming_earnings_30d,
+    )
+    existing_history = load_history_log(HISTORY_LOG_PATH)
+    today_history_rec, state_memory = build_state_memory_and_deltas(
+        today_date_iso=today_tpe.isoformat(),
+        market_regime=market_regime,
+        fred_data=fred_data,
+        taiex_pullback=taiex_pullback_analysis,
+        tw_flows=tw_institutional_flows,
+        taifex=taifex_derivatives,
+        checklist=entry_checklist,
+        history_records=existing_history,
+    )
+    save_history_log(HISTORY_LOG_PATH, existing_history + [today_history_rec])
 
     # --- Module 7: Data Quality Gate (Staleness Guard & Portfolio Allocation) ---
     for sym, q in yf_quotes.items():
@@ -2166,6 +2452,8 @@ def run_pipeline() -> dict[str, Any]:
     snapshot = {
         "schema_version": SCHEMA_VERSION,
         "generated_at_utc": generated_at_utc,
+        "entry_checklist": entry_checklist,
+        "state_memory_and_deltas": state_memory,
         "market_regime": market_regime,
         "entry_action_engine": entry_action_engine,
         "upcoming_earnings_30d": upcoming_earnings_30d,

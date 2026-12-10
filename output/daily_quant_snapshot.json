@@ -1,11 +1,66 @@
 {
   "schema_version": "4.0",
-  "generated_at_utc": "2026-12-10T09:27:16Z",
+  "generated_at_utc": "2026-12-10T09:36:39Z",
+  "entry_checklist": {
+    "passed_count": 2,
+    "total_count": 4,
+    "score_label": "2 / 4",
+    "all_passed": false,
+    "subject_tag": "🟡觀望",
+    "one_line_action": "2/4 達標：今天不用動作，續抱 100% 現金安心觀望",
+    "us_symbols_in_buy_zone": [
+      "TSM",
+      "NVDA",
+      "AVGO",
+      "GOOG",
+      "TSLA",
+      "INTC",
+      "BWXT"
+    ],
+    "items": [
+      {
+        "id": "pullback_zone",
+        "label": "大盤達校準回檔區間 (-15% / -22% / -30%)",
+        "passed": true,
+        "detail": "已達 [-15.0]（目前回檔 -21.96%）"
+      },
+      {
+        "id": "vix_curve_normal",
+        "label": "恐慌曲線未倒掛 (VIX/VIX3M < 1.0)",
+        "passed": true,
+        "detail": "比值 0.9746（FLAT，非急跌踩踏）"
+      },
+      {
+        "id": "foreign_flow_stabilized",
+        "label": "外資現貨停止連續重賣 (非連賣 >= 3 天)",
+        "passed": false,
+        "detail": "外資近況：-5 日"
+      },
+      {
+        "id": "no_imminent_earnings",
+        "label": "核心觀察股非財報前 3 天內",
+        "passed": false,
+        "detail": "即將開獎：AVGO(0d)"
+      }
+    ]
+  },
+  "state_memory_and_deltas": {
+    "snapshot_date_tpe": "2026-12-10",
+    "prev_snapshot_date_tpe": null,
+    "days_in_current_regime": 1,
+    "is_quiet_day": false,
+    "deltas_vs_prev": {},
+    "new_changes_today": [
+      "首日建立 30 天狀態記憶基準，明日起將自動追蹤昨日→今日轉折。"
+    ],
+    "unchanged_items": [],
+    "history_days_stored": 1
+  },
   "market_regime": {
     "signal": "YELLOW",
     "action_label": "警戒降速＋波動控倉 (CAUTION_VOL_TARGETED)",
     "triggered_rules": [
-      "20.0 <= VIX (21.74) < 28.0",
+      "20.0 <= VIX (21.52) < 28.0",
       "145.0% <= tw_margin_ratio (158.66%) <= 160.0%"
     ],
     "rapid_spike_alerts": {
@@ -13,10 +68,10 @@
     },
     "indicators": {
       "vix": {
-        "value": 21.74,
+        "value": 21.52,
         "trading_date": "2026-12-10",
-        "percentile_1y_pct": 83.7,
-        "change_5d_pct": 17.77,
+        "percentile_1y_pct": 83.3,
+        "change_5d_pct": 16.58,
         "status": "OK"
       },
       "vix3m": {
@@ -25,7 +80,7 @@
         "status": "OK"
       },
       "vix_term_structure": {
-        "ratio_vix_to_vix3m": 0.9846,
+        "ratio_vix_to_vix3m": 0.9746,
         "state": "FLAT"
       },
       "move": {
@@ -251,20 +306,20 @@
       },
       "DX-Y.NYB": {
         "symbol": "DX-Y.NYB",
-        "close": 104.83,
+        "close": 104.8,
         "prev_close": 104.65,
-        "daily_change_pct": 0.17,
+        "daily_change_pct": 0.15,
         "trading_date": "2026-12-10",
         "status": "OK",
         "name": "US Dollar Index (DXY)",
         "history_stats": {
           "percentile_1y_pct": 98.8,
-          "change_5d_pct": -0.2
+          "change_5d_pct": -0.23
         }
       },
       "JPY=X": {
         "symbol": "JPY=X",
-        "close": 161.094,
+        "close": 161.095,
         "prev_close": 160.734,
         "daily_change_pct": 0.22,
         "trading_date": "2026-12-10",
@@ -279,41 +334,41 @@
     "commodities_crypto": {
       "GC=F": {
         "symbol": "GC=F",
-        "close": 3786.2,
+        "close": 3786.9,
         "prev_close": 3801.8,
-        "daily_change_pct": -0.41,
+        "daily_change_pct": -0.39,
         "trading_date": "2026-12-10",
         "status": "OK",
         "name": "Gold Futures (USD/oz)",
         "history_stats": {
           "percentile_1y_pct": 5.6,
-          "change_5d_pct": 0.41
+          "change_5d_pct": 0.42
         }
       },
       "CL=F": {
         "symbol": "CL=F",
-        "close": 81.69,
+        "close": 82.0,
         "prev_close": 82.01,
-        "daily_change_pct": -0.39,
+        "daily_change_pct": -0.01,
         "trading_date": "2026-12-10",
         "status": "OK",
         "name": "WTI Crude Oil (USD/bbl)",
         "history_stats": {
           "percentile_1y_pct": 35.7,
-          "change_5d_pct": -3.17
+          "change_5d_pct": -2.8
         }
       },
       "BTC-USD": {
         "symbol": "BTC-USD",
-        "close": 47702.6,
+        "close": 47615.51,
         "prev_close": 50420.13,
-        "daily_change_pct": -5.39,
+        "daily_change_pct": -5.56,
         "trading_date": "2026-12-10",
         "status": "OK",
         "name": "Bitcoin (USD)",
         "history_stats": {
           "percentile_1y_pct": 2.4,
-          "change_5d_pct": 10.89
+          "change_5d_pct": 10.69
         }
       }
     },
@@ -714,7 +769,7 @@
         },
         "fundamentals": {
           "forward_pe": 18.08,
-          "trailing_pe": 14.83,
+          "trailing_pe": 14.62,
           "revenue_growth_pct": 24.7,
           "next_earnings_date": "2027-02-04",
           "days_to_earnings": 56,
@@ -741,7 +796,7 @@
         },
         "fundamentals": {
           "forward_pe": 161.21,
-          "trailing_pe": 405.84,
+          "trailing_pe": 401.17,
           "revenue_growth_pct": -0.2,
           "next_earnings_date": "2027-01-28",
           "days_to_earnings": 49,
@@ -805,24 +860,24 @@
     },
     "fx_usd_twd": {
       "symbol": "TWD=X",
-      "close": 33.051,
+      "close": 33.033,
       "prev_close": 32.9607,
-      "daily_change_pct": 0.27,
+      "daily_change_pct": 0.22,
       "trading_date": "2026-12-10",
       "status": "OK",
       "history_stats": {
-        "percentile_1y_pct": 99.2,
-        "change_5d_pct": 0.27
+        "percentile_1y_pct": 98.8,
+        "change_5d_pct": 0.21
       }
     }
   },
   "arbitrage_2330_tsm": {
     "tw_2330_close_twd": 2110.0,
     "tsm_adr_close_usd": 341.43,
-    "usd_twd_rate": 33.051,
+    "usd_twd_rate": 33.033,
     "adr_conversion_ratio": 5.0,
-    "tsm_implied_twd": 2256.92,
-    "premium_discount_pct": 6.96,
+    "tsm_implied_twd": 2255.69,
+    "premium_discount_pct": 6.9,
     "tw_trading_date": "2026-12-10",
     "us_trading_date": "2026-12-09",
     "fx_trading_date": "2026-12-10",
