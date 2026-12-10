@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
-"""Daily Quant Snapshot Pipeline (V3 - Global Macro & Flows Ready).
+"""Daily Quant Snapshot Pipeline (V4 - Backtest-Calibrated Execution Ready).
 
-Strictly follows docs/PORTFOLIO_SPEC.md (V3):
-- Module 1: TW/US watchlist quotes, technical regime indicators (MA50/MA200,
-            RSI-14, 52W drawdown, 20D realized vol), 2330 vs TSM ADR arbitrage
-            with date alignment guard, TAIEX pullback & TSMC target zones.
-- Module 2: Deterministic Market Regime Circuit Breaker (^VIX, ^VIX3M term
-            structure, ^MOVE, TWSE margin maintenance ratio -> RED/YELLOW/GREEN).
-- Module 3: Global Macro & Credit (US indices ^GSPC/^NDX/^SOX, ^TNX, DXY,
-            USD/JPY, Gold, WTI Oil, BTC, plus FRED HY OAS & Yield Curves).
-- Module 4: Taiwan Institutional Flows (TWSE BFI82U latest + 5-day cumulative).
+Strictly follows docs/PORTFOLIO_SPEC.md (V4):
+- Module 1: TW/US watchlist quotes (with TWSE MI_INDEX EOD reconciliation),
+            technicals (MA50/MA200, RSI-14, 52W drawdown, 20D realized vol),
+            valuation anchors (Forward/Trailing P/E, revenue growth) & 14-day
+            earnings calendar, 2330 vs TSM arbitrage, TAIEX & TSMC zones.
+- Module 2: Backtest-calibrated Market Regime Circuit Breaker (^VIX, ^VIX3M
+            term structure, ^MOVE, TWSE margin ratio) + 1Y percentiles & 5D
+            rapid-spike alerts.
+- Module 3: Global Macro (^GSPC/^NDX/^SOX, ^TNX, DXY, JPY, Gold, Oil, BTC) +
+            FRED credit spread (HY OAS) & yield curves (10Y-2Y, 10Y-3M) with
+            1Y historical percentiles.
+- Module 4: TW Institutional Spot Flows (TWSE BFI82U 5D) + TAIFEX Derivatives
+            (Foreign/Trust TX Futures Net OI & TXO Put/Call Ratio).
 - Module 5: Market Breadth & Sector Rotation (RSP/SPY, SMH/SPY, XLU/SPY, XLP/SPY).
-- Module 6: Data Quality Gate (no silent zero-degradation, staleness guard,
-            portfolio allocation 100.0% +- 0.01% validation).
-- Reporting: Automatic Markdown dashboard output to $GITHUB_STEP_SUMMARY.
+- Module 6: Backtest-calibrated Entry & Volatility-Targeted Sizing Engine
+            (TW -15/-22/-30% @ 18% vol target; US -20/-30/-40% @ 20% vol target;
+            00631L leverage lock in YELLOW/RED; VIX/VIX3M < 1.0 anti-knife filter).
+- Module 7: Data Quality Gate (no silent zero-degradation, staleness guard,
+            100.0% +- 0.01% pool allocation validation) + $GITHUB_STEP_SUMMARY.
 """
 
 from __future__ import annotations
@@ -33,7 +39,7 @@ import pandas as pd
 import requests
 import yfinance as yf
 
-SCHEMA_VERSION = "3.0"
+SCHEMA_VERSION = "4.0"
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PORTFOLIO_STATE_PATH = PROJECT_ROOT / "data" / "portfolio_state.json"
@@ -118,6 +124,11 @@ def safe_float(value: Any) -> float | None:
         return None
 
 
+def safe_int(value: Any) -> int | None:
+    fval = safe_float(value)
+    return int(round(fval)) if fval is not None else None
+
+
 def make_alert(
     module: str,
     item: str,
@@ -175,7 +186,7 @@ def check_staleness(
     if age is not None and age > max_business_days:
         add_alert(
             alerts,
-            "module_6_staleness",
+            "module_7_staleness",
             item,
             (
                 f"Data may be stale: latest date is {trading_date} "
@@ -189,6 +200,30 @@ def check_staleness(
 def load_portfolio_state(path: Path) -> dict[str, Any]:
     with path.open("r", encoding="utf-8") as f:
         return json.load(f)
+
+
+def compute_history_stats(closes: pd.Series) -> dict[str, Any]:
+    """Compute 1Y empirical percentile (0-100) and 5-trading-day % change."""
+    if closes is None or closes.empty:
+        return {"percentile_1y_pct": None, "change_5d_pct": None}
+
+    window = closes.tail(252)
+    latest = safe_float(window.iloc[-1])
+    if latest is None:
+        return {"percentile_1y_pct": None, "change_5d_pct": None}
+
+    pct_1y = round(float((window <= latest).mean()) * 100.0, 1) if len(window) >= 20 else None
+
+    change_5d_pct: float | None = None
+    if len(window) >= 6:
+        ref5 = safe_float(window.iloc[-6])
+        if ref5 is not None and ref5 != 0.0:
+            change_5d_pct = round(((latest - ref5) / abs(ref5)) * 100.0, 2)
+
+    return {
+        "percentile_1y_pct": pct_1y,
+        "change_5d_pct": change_5d_pct,
+    }
 
 
 def compute_wilder_rsi(closes: pd.Series, period: int = 14) -> float | None:
@@ -265,12 +300,87 @@ def compute_technicals(closes: pd.Series, round_digits: int = 2) -> dict[str, An
     }
 
 
+def _extract_next_earnings_date(calendar_obj: Any, today_ref: date) -> str | None:
+    """Safely parse the next upcoming earnings date from yfinance ticker.calendar."""
+    if not isinstance(calendar_obj, dict):
+        return None
+    raw_dates = calendar_obj.get("Earnings Date")
+    if raw_dates is None:
+        return None
+    if not isinstance(raw_dates, (list, tuple)):
+        raw_dates = [raw_dates]
+
+    parsed: list[date] = []
+    for item in raw_dates:
+        if isinstance(item, datetime):
+            parsed.append(item.date())
+        elif isinstance(item, date):
+            parsed.append(item)
+        elif isinstance(item, str):
+            try:
+                parsed.append(date.fromisoformat(item[:10]))
+            except ValueError:
+                continue
+
+    if not parsed:
+        return None
+    upcoming = sorted(d for d in parsed if d >= today_ref)
+    chosen = upcoming[0] if upcoming else sorted(parsed)[-1]
+    return chosen.isoformat()
+
+
+def _fetch_fundamentals_safe(ticker: yf.Ticker, today_ref: date) -> dict[str, Any]:
+    """Best-effort fetch of valuation anchors (Forward/Trailing P/E) and next earnings date."""
+    forward_pe: float | None = None
+    trailing_pe: float | None = None
+    revenue_growth_pct: float | None = None
+    next_earnings_date: str | None = None
+    days_to_earnings: int | None = None
+    earnings_within_14d: bool | None = None
+
+    try:
+        info = ticker.info or {}
+        if isinstance(info, dict):
+            fpe = safe_float(info.get("forwardPE"))
+            tpe = safe_float(info.get("trailingPE"))
+            rev_g = safe_float(info.get("revenueGrowth"))
+            if fpe is not None and fpe > 0:
+                forward_pe = round(fpe, 2)
+            if tpe is not None and tpe > 0:
+                trailing_pe = round(tpe, 2)
+            if rev_g is not None:
+                revenue_growth_pct = round(rev_g * 100.0, 1)
+    except Exception:  # noqa: BLE001
+        pass
+
+    try:
+        cal = ticker.calendar
+        next_earnings_date = _extract_next_earnings_date(cal, today_ref)
+        if next_earnings_date is not None:
+            delta_days = (date.fromisoformat(next_earnings_date) - today_ref).days
+            days_to_earnings = delta_days
+            earnings_within_14d = 0 <= delta_days <= 14
+    except Exception:  # noqa: BLE001
+        pass
+
+    return {
+        "forward_pe": forward_pe,
+        "trailing_pe": trailing_pe,
+        "revenue_growth_pct": revenue_growth_pct,
+        "next_earnings_date": next_earnings_date,
+        "days_to_earnings": days_to_earnings,
+        "earnings_within_14d": earnings_within_14d,
+    }
+
+
 def fetch_yfinance_series(
     symbol: str,
     module: str,
     period: str = "1y",
     round_digits: int = 2,
     include_technicals: bool = False,
+    include_history_stats: bool = False,
+    include_fundamentals: bool = False,
     label: str | None = None,
     severity_on_fail: str = "ERROR",
     max_retries: int = MAX_RETRIES,
@@ -279,6 +389,7 @@ def fetch_yfinance_series(
     """Fetch daily Close history via yfinance with retry/backoff, returning quote + Close Series."""
     local_alerts: list[dict[str, Any]] = []
     last_reason = "Unknown error"
+    today_tpe = datetime.now(TAIPEI_TZ).date()
 
     for attempt in range(1, max_retries + 1):
         try:
@@ -334,8 +445,11 @@ def fetch_yfinance_series(
                             quote["technicals"] = compute_technicals(
                                 closes, round_digits=round_digits
                             )
+                        if include_history_stats:
+                            quote["history_stats"] = compute_history_stats(closes)
+                        if include_fundamentals:
+                            quote["fundamentals"] = _fetch_fundamentals_safe(ticker, today_tpe)
 
-                        # Normalize index to YYYY-MM-DD strings for clean cross-ticker alignment
                         normalized_closes = closes.copy()
                         normalized_closes.index = pd.Index(
                             [ts.strftime("%Y-%m-%d") for ts in valid_hist.index]
@@ -367,6 +481,10 @@ def fetch_yfinance_series(
         empty_quote["name"] = label
     if include_technicals:
         empty_quote["technicals"] = None
+    if include_history_stats:
+        empty_quote["history_stats"] = {"percentile_1y_pct": None, "change_5d_pct": None}
+    if include_fundamentals:
+        empty_quote["fundamentals"] = None
     return empty_quote, None, local_alerts
 
 
@@ -379,13 +497,17 @@ def fetch_yfinance_batch(
     series_map: dict[str, pd.Series | None] = {}
     alerts_by_symbol: dict[str, list[dict[str, Any]]] = {}
 
-    def _worker(spec: dict[str, Any]) -> tuple[str, dict[str, Any], pd.Series | None, list[dict[str, Any]]]:
+    def _worker(
+        spec: dict[str, Any],
+    ) -> tuple[str, dict[str, Any], pd.Series | None, list[dict[str, Any]]]:
         q, s, a = fetch_yfinance_series(
             symbol=spec["symbol"],
             module=spec["module"],
             period=spec.get("period", "1y"),
             round_digits=spec.get("round_digits", 2),
             include_technicals=spec.get("include_technicals", False),
+            include_history_stats=spec.get("include_history_stats", False),
+            include_fundamentals=spec.get("include_fundamentals", False),
             label=spec.get("label"),
             severity_on_fail=spec.get("severity_on_fail", "ERROR"),
         )
@@ -568,11 +690,11 @@ def compute_arbitrage_2330_tsm(
 def _get_json_with_retry(
     session: requests.Session,
     url: str,
-    params: dict[str, Any],
+    params: dict[str, Any] | None = None,
     timeout: int = 15,
     max_retries: int = MAX_RETRIES,
     base_delay_sec: float = RETRY_BASE_DELAY_SEC,
-) -> dict[str, Any]:
+) -> Any:
     """Perform HTTP GET returning JSON, retrying transient network/HTTP/JSON errors."""
     last_exc: Exception | None = None
     for attempt in range(1, max_retries + 1):
@@ -651,7 +773,9 @@ def _extract_twse_margin_totals_and_stocks(
     return total_margin_loan_twd, stock_margin_sheets
 
 
-def _extract_twse_close_prices(mi_index_json: dict[str, Any]) -> tuple[dict[str, float], float | None]:
+def _extract_twse_close_prices(
+    mi_index_json: dict[str, Any],
+) -> tuple[dict[str, float], float | None]:
     """Parse TWSE MI_INDEX JSON to map security code -> closing price (TWD) and TAIEX close."""
     close_prices: dict[str, float] = {}
     taiex_close: float | None = None
@@ -720,13 +844,17 @@ def reconcile_tw_quote_with_twse(
     if len(patched_series) >= 2:
         prev_close_val = safe_float(patched_series.iloc[-2])
         if prev_close_val is not None and prev_close_val != 0.0:
-            daily_change_pct = round(((official_close - prev_close_val) / prev_close_val) * 100.0, 2)
+            daily_change_pct = round(
+                ((official_close - prev_close_val) / prev_close_val) * 100.0, 2
+            )
 
     patched_quote = dict(quote)
     patched_quote.update(
         {
             "close": round(official_close, round_digits),
-            "prev_close": round(prev_close_val, round_digits) if prev_close_val is not None else None,
+            "prev_close": (
+                round(prev_close_val, round_digits) if prev_close_val is not None else None
+            ),
             "daily_change_pct": daily_change_pct,
             "trading_date": twse_date,
             "status": "OK",
@@ -743,11 +871,7 @@ def fetch_tw_margin_maintenance_ratio(
     alerts: list[dict[str, Any]],
     max_lookback_days: int = 10,
 ) -> tuple[dict[str, Any], str | None, dict[str, float], float | None]:
-    """Fetch TWSE MI_MARGN + MI_INDEX for the latest available trading day and compute margin ratio.
-
-    Also returns (twse_date, close_prices_map, taiex_close) from the same MI_INDEX call
-    so TW quotes can be reconciled without extra HTTP requests if Yahoo Finance lags.
-    """
+    """Fetch TWSE MI_MARGN + MI_INDEX for the latest available trading day and compute margin ratio."""
     now_tpe = datetime.now(TAIPEI_TZ).date()
     session = requests.Session()
     session.headers.update(TWSE_HEADERS)
@@ -969,7 +1093,6 @@ def fetch_tw_institutional_flows(
             "source": "TWSE Official API (BFI82U)",
         }
 
-    # Consecutive foreign net-buy (+) or net-sell (-) streak starting from most recent day
     streak = 0
     first_sign = 0
     for day_rec in history:
@@ -1005,6 +1128,172 @@ def fetch_tw_institutional_flows(
     }
 
 
+def _fmt_yyyymmdd(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    s = str(raw).strip()
+    if len(s) == 8 and s.isdigit():
+        return f"{s[:4]}-{s[4:6]}-{s[6:8]}"
+    return s
+
+
+def parse_taifex_tx_futures(rows: Any) -> dict[str, Any] | None:
+    """Parse TAIFEX OpenAPI institutional TX (臺股期貨) futures open interest net contracts."""
+    if not isinstance(rows, list):
+        return None
+    tx_rows = [r for r in rows if isinstance(r, dict) and str(r.get("ContractCode", "")).strip() == "臺股期貨"]
+    if not tx_rows:
+        return None
+
+    as_of_date = _fmt_yyyymmdd(tx_rows[0].get("Date"))
+    foreign_net_oi: int | None = None
+    foreign_net_vol: int | None = None
+    trust_net_oi: int | None = None
+    dealer_net_oi: int | None = None
+
+    for row in tx_rows:
+        item = str(row.get("Item", "")).strip()
+        oi_net = safe_int(row.get("OpenInterest(Net)"))
+        vol_net = safe_int(row.get("TradingVolume(Net)"))
+        if "外資" in item:
+            foreign_net_oi = oi_net
+            foreign_net_vol = vol_net
+        elif "投信" in item:
+            trust_net_oi = oi_net
+        elif "自營商" in item:
+            dealer_net_oi = oi_net
+
+    if foreign_net_oi is None:
+        return None
+
+    return {
+        "as_of_date": as_of_date,
+        "contract": "TX (臺股期貨)",
+        "foreign_net_oi_contracts": foreign_net_oi,
+        "foreign_daily_net_change_contracts": foreign_net_vol,
+        "trust_net_oi_contracts": trust_net_oi,
+        "dealer_net_oi_contracts": dealer_net_oi,
+        "status": "OK",
+    }
+
+
+def parse_taifex_put_call_ratio(rows: Any) -> dict[str, Any] | None:
+    """Parse TAIFEX OpenAPI TXO Put/Call Ratio (latest + 5-day change)."""
+    if not isinstance(rows, list) or not rows:
+        return None
+    valid_rows = [r for r in rows if isinstance(r, dict) and r.get("Date")]
+    if not valid_rows:
+        return None
+    valid_rows.sort(key=lambda r: str(r.get("Date", "")), reverse=True)
+
+    latest = valid_rows[0]
+    oi_ratio = safe_float(latest.get("PutCallOIRatio%"))
+    vol_ratio = safe_float(latest.get("PutCallVolumeRatio%"))
+    if oi_ratio is None:
+        return None
+
+    change_5d_oi: float | None = None
+    if len(valid_rows) >= 6:
+        ref5 = safe_float(valid_rows[5].get("PutCallOIRatio%"))
+        if ref5 is not None:
+            change_5d_oi = round(oi_ratio - ref5, 2)
+
+    sentiment = "BULLISH_SUPPORT" if oi_ratio >= 110.0 else ("BEARISH_PRESSURE" if oi_ratio < 90.0 else "NEUTRAL")
+    return {
+        "as_of_date": _fmt_yyyymmdd(latest.get("Date")),
+        "put_call_oi_ratio_pct": round(oi_ratio, 2),
+        "put_call_volume_ratio_pct": round(vol_ratio, 2) if vol_ratio is not None else None,
+        "change_5d_oi_ratio_pts": change_5d_oi,
+        "put_oi": safe_int(latest.get("PutOI")),
+        "call_oi": safe_int(latest.get("CallOI")),
+        "signal": sentiment,
+        "status": "OK",
+    }
+
+
+def fetch_taifex_derivatives(alerts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Fetch TAIFEX OpenAPI Foreign TX Futures Net OI and TXO Put/Call Ratio."""
+    session = requests.Session()
+    session.headers.update({"User-Agent": TWSE_HEADERS["User-Agent"]})
+
+    tx_futures: dict[str, Any] = {
+        "as_of_date": None,
+        "contract": "TX (臺股期貨)",
+        "foreign_net_oi_contracts": None,
+        "foreign_daily_net_change_contracts": None,
+        "trust_net_oi_contracts": None,
+        "dealer_net_oi_contracts": None,
+        "status": "DATA_UNAVAILABLE",
+    }
+    try:
+        fut_json = _get_json_with_retry(
+            session,
+            "https://openapi.taifex.com.tw/v1/MarketDataOfMajorInstitutionalTradersDetailsOfFuturesContractsBytheDate",
+            timeout=15,
+        )
+        parsed_tx = parse_taifex_tx_futures(fut_json)
+        if parsed_tx is not None:
+            tx_futures = parsed_tx
+        else:
+            add_alert(
+                alerts,
+                "module_4_taifex",
+                "taifex_tx_futures",
+                "TAIFEX OpenAPI returned no 臺股期貨 foreign OI row",
+                severity="WARNING",
+            )
+    except Exception as exc:  # noqa: BLE001
+        add_alert(
+            alerts,
+            "module_4_taifex",
+            "taifex_tx_futures",
+            f"TAIFEX futures OpenAPI request failed: {exc}",
+            severity="WARNING",
+        )
+
+    pc_ratio: dict[str, Any] = {
+        "as_of_date": None,
+        "put_call_oi_ratio_pct": None,
+        "put_call_volume_ratio_pct": None,
+        "change_5d_oi_ratio_pts": None,
+        "put_oi": None,
+        "call_oi": None,
+        "signal": "DATA_UNAVAILABLE",
+        "status": "DATA_UNAVAILABLE",
+    }
+    try:
+        pc_json = _get_json_with_retry(
+            session,
+            "https://openapi.taifex.com.tw/v1/PutCallRatio",
+            timeout=15,
+        )
+        parsed_pc = parse_taifex_put_call_ratio(pc_json)
+        if parsed_pc is not None:
+            pc_ratio = parsed_pc
+        else:
+            add_alert(
+                alerts,
+                "module_4_taifex",
+                "taifex_put_call_ratio",
+                "TAIFEX PutCallRatio OpenAPI returned empty or invalid data",
+                severity="WARNING",
+            )
+    except Exception as exc:  # noqa: BLE001
+        add_alert(
+            alerts,
+            "module_4_taifex",
+            "taifex_put_call_ratio",
+            f"TAIFEX PutCallRatio OpenAPI request failed: {exc}",
+            severity="WARNING",
+        )
+
+    return {
+        "tx_futures_oi": tx_futures,
+        "txo_put_call_ratio": pc_ratio,
+        "source": "TAIFEX Official OpenAPI",
+    }
+
+
 def parse_fred_csv(csv_text: str) -> list[tuple[str, float]]:
     """Parse FRED CSV (`observation_date,<SERIES>`) dropping missing '.' observations."""
     rows: list[tuple[str, float]] = []
@@ -1023,8 +1312,8 @@ def parse_fred_csv(csv_text: str) -> list[tuple[str, float]]:
 
 
 def fetch_fred_credit_and_curves(alerts: list[dict[str, Any]]) -> dict[str, Any]:
-    """Fetch keyless FRED CSV series for HY OAS credit spread and Treasury yield curves."""
-    start_date = (datetime.now(timezone.utc).date() - timedelta(days=120)).isoformat()
+    """Fetch keyless FRED CSV series (400d window for full 1Y percentile) for HY OAS & curves."""
+    start_date = (datetime.now(timezone.utc).date() - timedelta(days=400)).isoformat()
     session = requests.Session()
     results: dict[str, Any] = {}
 
@@ -1053,6 +1342,7 @@ def fetch_fred_credit_and_curves(alerts: list[dict[str, Any]]) -> dict[str, Any]
                 "as_of_date": None,
                 "change_5obs_bps": None,
                 "change_20obs_bps": None,
+                "percentile_1y_pct": None,
                 "status": "DATA_UNAVAILABLE",
             }
             continue
@@ -1072,17 +1362,20 @@ def fetch_fred_credit_and_curves(alerts: list[dict[str, Any]]) -> dict[str, Any]
                 "as_of_date": None,
                 "change_5obs_bps": None,
                 "change_20obs_bps": None,
+                "percentile_1y_pct": None,
                 "status": "DATA_UNAVAILABLE",
             }
             continue
 
         latest_date, latest_val = obs[-1]
-        change_5_bps = (
-            round((latest_val - obs[-6][1]) * 100.0, 1) if len(obs) >= 6 else None
+        vals = [v for _, v in obs[-252:]]
+        pct_1y = (
+            round(sum(1 for v in vals if v <= latest_val) / len(vals) * 100.0, 1)
+            if len(vals) >= 20
+            else None
         )
-        change_20_bps = (
-            round((latest_val - obs[-21][1]) * 100.0, 1) if len(obs) >= 21 else None
-        )
+        change_5_bps = round((latest_val - obs[-6][1]) * 100.0, 1) if len(obs) >= 6 else None
+        change_20_bps = round((latest_val - obs[-21][1]) * 100.0, 1) if len(obs) >= 21 else None
 
         entry: dict[str, Any] = {
             "series_id": series_id,
@@ -1091,6 +1384,7 @@ def fetch_fred_credit_and_curves(alerts: list[dict[str, Any]]) -> dict[str, Any]
             "as_of_date": latest_date,
             "change_5obs_bps": change_5_bps,
             "change_20obs_bps": change_20_bps,
+            "percentile_1y_pct": pct_1y,
             "status": "OK",
         }
         if series_id == "BAMLH0A0HYM2":
@@ -1100,6 +1394,7 @@ def fetch_fred_credit_and_curves(alerts: list[dict[str, Any]]) -> dict[str, Any]
                 entry["stress_level"] = "ELEVATED"
             else:
                 entry["stress_level"] = "NORMAL"
+            entry["rapid_spike_alert"] = bool(change_5_bps is not None and change_5_bps >= 40.0)
         elif series_id in {"T10Y2Y", "T10Y3M"}:
             entry["is_inverted"] = latest_val < 0.0
 
@@ -1209,11 +1504,16 @@ def evaluate_market_regime(
     tw_margin: dict[str, Any],
     alerts: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Evaluate deterministic circuit breaker rules + VIX/VIX3M term structure."""
+    """Evaluate backtest-calibrated circuit breaker rules + VIX/VIX3M term structure & 1Y percentiles."""
     vix_val = safe_float(vix_quote.get("close"))
     vix3m_val = safe_float(vix3m_quote.get("close"))
     move_val = safe_float(move_quote.get("close"))
     margin_val = safe_float(tw_margin.get("value_pct"))
+
+    vix_stats = vix_quote.get("history_stats") or {}
+    move_stats = move_quote.get("history_stats") or {}
+    vix_5d_chg = safe_float(vix_stats.get("change_5d_pct"))
+    vix_rapid_spike = bool(vix_5d_chg is not None and vix_5d_chg >= 25.0)
 
     vix_ratio: float | None = None
     vix_curve_state = "DATA_UNAVAILABLE"
@@ -1248,15 +1548,15 @@ def evaluate_market_regime(
 
     if red_triggers:
         signal = "RED"
-        action_label = "熔斷凍結 (CIRCUIT_BREAKER_FREEZE)"
+        action_label = "禁開槓桿＋黃金分批準備窗 (NO_LEVERAGE_PREPARE_TRANCHES)"
         triggered_rules = red_triggers + yellow_triggers
     elif yellow_triggers:
         signal = "YELLOW"
-        action_label = "警戒降速 (CAUTION_SLOWDOWN)"
+        action_label = "警戒降速＋波動控倉 (CAUTION_VOL_TARGETED)"
         triggered_rules = yellow_triggers
     elif not missing_core and vix_val is not None and margin_val is not None:
         signal = "GREEN"
-        action_label = "常態允許分批掛單 (NORMAL_TRANCHE_ALLOWED)"
+        action_label = "常態趨勢持有＋正常分批 (NORMAL_TREND_AND_TRANCHE)"
         triggered_rules = [
             f"VIX ({vix_val}) < 20.0 AND tw_margin_ratio ({margin_val}%) > 160.0%"
         ]
@@ -1276,10 +1576,15 @@ def evaluate_market_regime(
         "signal": signal,
         "action_label": action_label,
         "triggered_rules": triggered_rules,
+        "rapid_spike_alerts": {
+            "vix_5d_surge_ge_25pct": vix_rapid_spike,
+        },
         "indicators": {
             "vix": {
                 "value": vix_val,
                 "trading_date": vix_quote.get("trading_date"),
+                "percentile_1y_pct": vix_stats.get("percentile_1y_pct"),
+                "change_5d_pct": vix_5d_chg,
                 "status": vix_quote.get("status"),
             },
             "vix3m": {
@@ -1294,6 +1599,8 @@ def evaluate_market_regime(
             "move": {
                 "value": move_val,
                 "trading_date": move_quote.get("trading_date"),
+                "percentile_1y_pct": move_stats.get("percentile_1y_pct"),
+                "change_5d_pct": move_stats.get("change_5d_pct"),
                 "status": move_quote.get("status"),
                 "note": (
                     None
@@ -1304,11 +1611,155 @@ def evaluate_market_regime(
             "tw_margin_ratio": tw_margin,
         },
         "thresholds": {
-            "red": "VIX >= 28.0 OR tw_margin_ratio < 145.0",
-            "yellow": "(20.0 <= VIX < 28.0) OR (145.0 <= tw_margin_ratio <= 160.0)",
-            "green": "VIX < 20.0 AND tw_margin_ratio > 160.0",
+            "red": "VIX >= 28.0 OR tw_margin_ratio < 145.0 (No leverage; prepare tranches once VIX/VIX3M < 1.0)",
+            "yellow": "(20.0 <= VIX < 28.0) OR (145.0 <= tw_margin_ratio <= 160.0) (Vol-targeted sizing; no leverage)",
+            "green": "VIX < 20.0 AND tw_margin_ratio > 160.0 (Normal trend & tranches)",
         },
     }
+
+
+def compute_entry_action_engine(
+    market_regime: dict[str, Any],
+    tw_pool: dict[str, Any],
+    us_pool: dict[str, Any],
+    taiex_pullback: dict[str, Any],
+    tw_quotes: dict[str, dict[str, Any]],
+    us_quotes: dict[str, dict[str, Any]],
+    tw_flows: dict[str, Any],
+) -> dict[str, Any]:
+    """Deterministic backtest-calibrated entry & volatility-targeted sizing engine."""
+    signal = market_regime["signal"]
+    vts_ratio = safe_float(market_regime["indicators"]["vix_term_structure"].get("ratio_vix_to_vix3m"))
+    vix_curve_safe = bool(vts_ratio is not None and vts_ratio < 1.0)
+    leverage_allowed = signal == "GREEN"
+
+    # --- TW Pool Sizing & Tranche Readiness ---
+    tw_vol_target = safe_float(tw_pool.get("vol_target_annual_pct")) or 18.0
+    leveraged_set = set(tw_pool.get("leveraged_symbols") or ["00631L.TW"])
+    reached_tw_tiers = [
+        sc["drawdown_pct"]
+        for sc in taiex_pullback.get("scenarios", [])
+        if sc.get("target_reached") is True
+    ]
+    deepest_tw_tier = min(reached_tw_tiers) if reached_tw_tiers else None
+    foreign_streak = tw_flows.get("foreign_consecutive_days")
+
+    tw_sizing: dict[str, Any] = {}
+    for sym, q in tw_quotes.items():
+        tech = q.get("technicals") or {}
+        vol = safe_float(tech.get("realized_vol_20d_pct"))
+        above_ma200 = tech.get("above_ma200")
+        is_leveraged = sym in leveraged_set
+
+        if is_leveraged and not leverage_allowed:
+            max_w = 0.0
+            note = f"LEVERAGE_BLOCKED_IN_{signal}_REGIME"
+        elif vol is not None and vol > 0:
+            max_w = round(min(100.0, (tw_vol_target / vol) * 100.0), 1)
+            note = "VOL_TARGETED_CAP_BELOW_MA200" if above_ma200 is False else "VOL_TARGETED_CAP_ABOVE_MA200"
+        else:
+            max_w = None
+            note = "VOLATILITY_UNAVAILABLE"
+
+        tw_sizing[sym] = {
+            "realized_vol_20d_pct": vol,
+            "vol_targeted_max_weight_pct": max_w,
+            "above_ma200": above_ma200,
+            "drawdown_from_52w_high_pct": tech.get("drawdown_from_52w_high_pct"),
+            "sizing_note": note,
+        }
+
+    if not vix_curve_safe:
+        tw_verdict = "WAIT_VIX_BACKWARDATION_EXIT"
+    elif deepest_tw_tier is not None and (foreign_streak is None or foreign_streak > -3):
+        tw_verdict = f"TRANCHE_ZONE_ACTIVE ({deepest_tw_tier:.0f}%)_APPLY_VOL_CAP"
+    elif deepest_tw_tier is not None:
+        tw_verdict = f"TRANCHE_ZONE_REACHED ({deepest_tw_tier:.0f}%)_WATCH_FOREIGN_SELL_STREAK ({foreign_streak}d)"
+    else:
+        tw_verdict = "HOLD_CASH_WAIT_FOR_-15%_PULLBACK"
+
+    # --- US Pool Sizing & Dip-Zone Radar ---
+    us_vol_target = safe_float(us_pool.get("vol_target_annual_pct")) or 20.0
+    us_scenarios = [safe_float(x) for x in (us_pool.get("pullback_scenarios") or [-0.20, -0.30, -0.40])]
+    us_tiers_pct = sorted([round(x * 100.0, 1) for x in us_scenarios if x is not None], reverse=True)
+
+    us_sizing: dict[str, Any] = {}
+    for sym, q in us_quotes.items():
+        tech = q.get("technicals") or {}
+        fund = q.get("fundamentals") or {}
+        vol = safe_float(tech.get("realized_vol_20d_pct"))
+        dd52 = safe_float(tech.get("drawdown_from_52w_high_pct"))
+        earnings_soon = fund.get("earnings_within_14d")
+
+        max_w = (
+            round(min(100.0, (us_vol_target / vol) * 100.0), 1)
+            if (vol is not None and vol > 0)
+            else None
+        )
+        reached = [t for t in us_tiers_pct if dd52 is not None and dd52 <= t]
+        deepest = min(reached) if reached else None
+
+        if not vix_curve_safe:
+            hint = "WAIT_VIX_BACKWARDATION_EXIT"
+        elif deepest is not None and earnings_soon:
+            hint = f"BUY_ZONE_{deepest:.0f}%_CAUTION_EARNINGS_WITHIN_14D"
+        elif deepest is not None:
+            hint = f"BUY_ZONE_{deepest:.0f}%_APPLY_VOL_CAP"
+        else:
+            hint = "WAIT_FOR_-20%_PULLBACK"
+
+        us_sizing[sym] = {
+            "drawdown_from_52w_high_pct": dd52,
+            "deepest_tier_reached_pct": deepest,
+            "realized_vol_20d_pct": vol,
+            "vol_targeted_max_weight_pct": max_w,
+            "forward_pe": fund.get("forward_pe"),
+            "earnings_within_14d": earnings_soon,
+            "action_hint": hint,
+        }
+
+    return {
+        "vix_curve_safe_for_entry": vix_curve_safe,
+        "leverage_allowed": leverage_allowed,
+        "tw_pool_plan": {
+            "vol_target_annual_pct": tw_vol_target,
+            "taiex_tiers_reached_pct": reached_tw_tiers,
+            "deepest_tier_reached_pct": deepest_tw_tier,
+            "verdict": tw_verdict,
+            "per_symbol_sizing": tw_sizing,
+        },
+        "us_pool_plan": {
+            "vol_target_annual_pct": us_vol_target,
+            "pullback_tiers_pct": us_tiers_pct,
+            "per_symbol_sizing": us_sizing,
+        },
+    }
+
+
+def collect_upcoming_earnings(
+    tw_quotes: dict[str, dict[str, Any]],
+    us_quotes: dict[str, dict[str, Any]],
+    horizon_days: int = 30,
+) -> list[dict[str, Any]]:
+    """Collect sorted upcoming earnings dates across watchlist stocks."""
+    events: list[dict[str, Any]] = []
+    for q in list(tw_quotes.values()) + list(us_quotes.values()):
+        fund = q.get("fundamentals")
+        if not isinstance(fund, dict):
+            continue
+        days = fund.get("days_to_earnings")
+        dt = fund.get("next_earnings_date")
+        if dt is not None and days is not None and 0 <= days <= horizon_days:
+            events.append(
+                {
+                    "symbol": q["symbol"],
+                    "earnings_date": dt,
+                    "days_to_earnings": days,
+                    "within_14d": days <= 14,
+                }
+            )
+    events.sort(key=lambda e: e["days_to_earnings"])
+    return events
 
 
 def validate_pool_allocation(
@@ -1323,7 +1774,7 @@ def validate_pool_allocation(
     if cash_pct is None:
         add_alert(
             alerts,
-            "module_6_data_quality",
+            "module_7_data_quality",
             f"{pool_name}.cash_pct",
             f"{pool_name}.cash_pct is missing or non-numeric",
             severity="CRITICAL",
@@ -1332,7 +1783,7 @@ def validate_pool_allocation(
     if not isinstance(positions, list):
         add_alert(
             alerts,
-            "module_6_data_quality",
+            "module_7_data_quality",
             f"{pool_name}.positions",
             f"{pool_name}.positions must be a list",
             severity="CRITICAL",
@@ -1346,7 +1797,7 @@ def validate_pool_allocation(
             invalid_position_found = True
             add_alert(
                 alerts,
-                "module_6_data_quality",
+                "module_7_data_quality",
                 f"{pool_name}.positions[{idx}]",
                 "Position entry is not a JSON object",
                 severity="CRITICAL",
@@ -1357,7 +1808,7 @@ def validate_pool_allocation(
             invalid_position_found = True
             add_alert(
                 alerts,
-                "module_6_data_quality",
+                "module_7_data_quality",
                 f"{pool_name}.positions[{idx}].weight_pct",
                 "Position weight_pct is missing or non-numeric",
                 severity="CRITICAL",
@@ -1373,7 +1824,7 @@ def validate_pool_allocation(
         if not is_valid:
             add_alert(
                 alerts,
-                "module_6_data_quality",
+                "module_7_data_quality",
                 f"{pool_name}.allocation_sum",
                 f"{pool_name} cash_pct ({cash_pct}) + positions ({positions_sum}) = {total_pct}%, outside 100.0% +- {tolerance}%",
                 severity="CRITICAL",
@@ -1412,7 +1863,7 @@ def _fmt_signed_num(val: float | None, suffix: str = "") -> str:
 
 
 def format_markdown_summary(snapshot: dict[str, Any]) -> str:
-    """Render a comprehensive V3 Markdown dashboard suitable for $GITHUB_STEP_SUMMARY."""
+    """Render a comprehensive V4 Markdown dashboard suitable for $GITHUB_STEP_SUMMARY."""
     regime = snapshot["market_regime"]
     signal = regime["signal"]
     icon = {"RED": "🔴", "YELLOW": "🟡", "GREEN": "🟢"}.get(signal, "⚪")
@@ -1423,54 +1874,36 @@ def format_markdown_summary(snapshot: dict[str, Any]) -> str:
     arb = snapshot["arbitrage_2330_tsm"]
     pullback = snapshot["tw_market"]["taiex_pullback_analysis"]
     flows = snapshot["tw_market"]["institutional_flows"]
+    taifex = snapshot["tw_market"]["taifex_derivatives"]
+    engine = snapshot["entry_action_engine"]
+    earnings = snapshot["upcoming_earnings_30d"]
     portfolio = snapshot["portfolio_status"]
     alerts = snapshot["data_quality_alerts"]
 
     lines: list[str] = [
-        f"## {icon} Daily Quant Snapshot (V3) — `{signal}`",
+        f"## {icon} Daily Quant Snapshot (V4 Backtest-Calibrated) — `{signal}`",
         f"- **Generated (UTC):** `{snapshot['generated_at_utc']}` | **Mode:** `{portfolio['strategy_mode']}`",
-        f"- **Action:** {regime['action_label']}",
-        f"- **Triggered Rules:** {', '.join(regime['triggered_rules']) or 'None'}",
+        f"- **Regime Action:** {regime['action_label']}",
+        f"- **TW Pool Verdict:** `{engine['tw_pool_plan']['verdict']}` | **VIX Curve Safe (<1.0):** `{'✅' if engine['vix_curve_safe_for_entry'] else '⚠️'}` | **Leverage Allowed:** `{'✅' if engine['leverage_allowed'] else '🚫 Blocked'}`",
         "",
-        "### 1. Market Regime & Volatility Term Structure",
-        "| Indicator | Value | Date | Status / Note |",
-        "| --- | ---: | --- | --- |",
-        f"| `^VIX` | {_fmt_val(ind['vix']['value'])} | {_fmt_val(ind['vix']['trading_date'])} | `{ind['vix']['status']}` |",
-        f"| `^VIX3M` / Term Ratio | {_fmt_val(ind['vix3m']['value'])} ({_fmt_val(vts['ratio_vix_to_vix3m'])}) | {_fmt_val(ind['vix3m']['trading_date'])} | `{vts['state']}` |",
-        f"| `^MOVE` | {_fmt_val(ind['move']['value'])} | {_fmt_val(ind['move']['trading_date'])} | `{ind['move']['status']}` |",
-        f"| TWSE Margin Ratio | {_fmt_val(ind['tw_margin_ratio']['value_pct'], '%')} | {_fmt_val(ind['tw_margin_ratio']['as_of_date'])} | `{ind['tw_margin_ratio']['status']}` |",
+        "### 1. Market Regime & 1Y Historical Percentiles",
+        "| Indicator | Value | 1Y Pctl | 5D Chg | Date | Status |",
+        "| --- | ---: | ---: | ---: | --- | --- |",
+        f"| `^VIX` | {_fmt_val(ind['vix']['value'])} | {_fmt_val(ind['vix'].get('percentile_1y_pct'), '%')} | {_fmt_signed_pct(ind['vix'].get('change_5d_pct'))} | {_fmt_val(ind['vix']['trading_date'])} | `{ind['vix']['status']}` |",
+        f"| `^VIX3M` / Term Ratio | {_fmt_val(ind['vix3m']['value'])} (`{_fmt_val(vts['ratio_vix_to_vix3m'])}`) | — | — | {_fmt_val(ind['vix3m']['trading_date'])} | `{vts['state']}` |",
+        f"| `^MOVE` | {_fmt_val(ind['move']['value'])} | {_fmt_val(ind['move'].get('percentile_1y_pct'), '%')} | {_fmt_signed_pct(ind['move'].get('change_5d_pct'))} | {_fmt_val(ind['move']['trading_date'])} | `{ind['move']['status']}` |",
+        f"| TWSE Margin Ratio | {_fmt_val(ind['tw_margin_ratio']['value_pct'], '%')} | — | — | {_fmt_val(ind['tw_margin_ratio']['as_of_date'])} | `{ind['tw_margin_ratio']['status']}` |",
         "",
         "### 2. Global Macro, Credit Spreads & Yield Curves",
-        "| Asset / Benchmark | Close | 1D % | Dist MA200 | RSI(14) | Date |",
-        "| --- | ---: | ---: | ---: | ---: | --- |",
+        "| FRED Series | Latest (%) | 1Y Pctl | 5-Obs (bps) | 20-Obs (bps) | Date | Signal |",
+        "| --- | ---: | ---: | ---: | ---: | --- | --- |",
     ]
-
-    for sym, q in macro["equities"].items():
-        tech = q.get("technicals") or {}
-        lines.append(
-            f"| `{sym}` ({q.get('name', sym)}) | {_fmt_val(q['close'])} | {_fmt_signed_pct(q['daily_change_pct'])} | "
-            f"{_fmt_signed_pct(tech.get('dist_ma200_pct'))} | {_fmt_val(tech.get('rsi_14'))} | {_fmt_val(q['trading_date'])} |"
-        )
-    for group_key in ("rates_fx", "commodities_crypto"):
-        for sym, q in macro[group_key].items():
-            lines.append(
-                f"| `{sym}` ({q.get('name', sym)}) | {_fmt_val(q['close'])} | {_fmt_signed_pct(q['daily_change_pct'])} | "
-                f"— | — | {_fmt_val(q['trading_date'])} |"
-            )
-
-    lines.extend(
-        [
-            "",
-            "| FRED Series | Latest (%) | 5-Obs (bps) | 20-Obs (bps) | Date | Signal |",
-            "| --- | ---: | ---: | ---: | --- | --- |",
-        ]
-    )
     for sid, entry in macro["fred_credit_and_curves"].items():
         sig = entry.get("stress_level") or (
             "INVERTED" if entry.get("is_inverted") is True else ("NORMAL" if entry.get("is_inverted") is False else "N/A")
         )
         lines.append(
-            f"| `{sid}` ({entry['name']}) | {_fmt_val(entry['value_pct'], '%')} | "
+            f"| `{sid}` ({entry['name']}) | {_fmt_val(entry['value_pct'], '%')} | {_fmt_val(entry.get('percentile_1y_pct'), '%')} | "
             f"{_fmt_signed_num(entry['change_5obs_bps'])} | {_fmt_signed_num(entry['change_20obs_bps'])} | "
             f"{_fmt_val(entry['as_of_date'])} | `{sig}` |"
         )
@@ -1478,65 +1911,64 @@ def format_markdown_summary(snapshot: dict[str, Any]) -> str:
     lines.extend(
         [
             "",
-            "### 3. Market Breadth & Sector Rotation",
-            "| Pair | Ratio | 5D % | 20D % | Dist MA50 | 20D Trend |",
-            "| --- | ---: | ---: | ---: | ---: | --- |",
+            "### 3. TW Flows, TAIFEX Futures/Options & 2330/TSM Arbitrage",
+            f"- **`^TWII`:** {_fmt_val(pullback['current_taiex'])} (`{_fmt_val(pullback['trading_date'])}`) | Drawdown vs `49,822`: **{_fmt_signed_pct(pullback['current_drawdown_from_peak_pct'])}** | Reached Tiers: `{engine['tw_pool_plan']['taiex_tiers_reached_pct']}`",
+            f"- **2330 vs TSM:** **{_fmt_signed_pct(arb['premium_discount_pct'])}** (`{arb['date_alignment_status']}` {'✅' if arb['is_same_trading_date'] else '⚠️'})",
         ]
     )
-    for item in rot.values():
-        lines.append(
-            f"| `{item['pair']}` ({item['name']}) | {_fmt_val(item['ratio'])} | "
-            f"{_fmt_signed_pct(item['change_5d_pct'])} | {_fmt_signed_pct(item['change_20d_pct'])} | "
-            f"{_fmt_signed_pct(item['dist_ma50_pct'])} | `{item['trend_20d']}` |"
-        )
-
-    lines.extend(
-        [
-            "",
-            "### 4. TW Market: Pullback, Institutional Flows & 2330/TSM Arbitrage",
-            f"- **`^TWII`:** {_fmt_val(pullback['current_taiex'])} (`{_fmt_val(pullback['trading_date'])}`) | "
-            f"Drawdown vs `49,822`: **{_fmt_signed_pct(pullback['current_drawdown_from_peak_pct'])}**",
-            f"- **2330 vs TSM Premium/Discount:** **{_fmt_signed_pct(arb['premium_discount_pct'])}** "
-            f"(2330: `{arb['tw_2330_close_twd']}` on `{arb['tw_trading_date']}` vs TSM Implied: `{arb['tsm_implied_twd']}` on `{arb['us_trading_date']}` | "
-            f"`{arb['date_alignment_status']}` {'✅' if arb['is_same_trading_date'] else '⚠️'})",
-        ]
-    )
-
-    if flows.get("status") == "OK" and flows.get("latest") and flows.get("cumulative_5d_100m_twd"):
+    if flows.get("status") == "OK" and flows.get("latest"):
         lat = flows["latest"]
         c5 = flows["cumulative_5d_100m_twd"]
-        lines.extend(
-            [
-                f"- **TWSE Institutional Flows (`{flows['as_of_date']}`, 億台幣):** "
-                f"外資 `{_fmt_signed_num(lat['foreign_net_100m_twd'])}` (5日累計 `{_fmt_signed_num(c5['foreign_net_100m_twd'])}`, 連續 `{flows['foreign_consecutive_days']:+d}` 日) | "
-                f"投信 `{_fmt_signed_num(lat['trust_net_100m_twd'])}` | 自營 `{_fmt_signed_num(lat['dealer_net_100m_twd'])}` | "
-                f"合計 `{_fmt_signed_num(lat['total_net_100m_twd'])}`",
-            ]
+        lines.append(
+            f"- **TWSE Spot (`{flows['as_of_date']}`, 億台幣):** 外資 `{_fmt_signed_num(lat['foreign_net_100m_twd'])}` (5日 `{_fmt_signed_num(c5['foreign_net_100m_twd'])}`, 連 `{flows['foreign_consecutive_days']:+d}` 日) | 投信 `{_fmt_signed_num(lat['trust_net_100m_twd'])}` | 合計 `{_fmt_signed_num(lat['total_net_100m_twd'])}`"
+        )
+    tx_oi = taifex["tx_futures_oi"]
+    pc = taifex["txo_put_call_ratio"]
+    if tx_oi.get("status") == "OK":
+        lines.append(
+            f"- **TAIFEX TX Futures (`{tx_oi['as_of_date']}`):** 外資淨未平倉 **`{tx_oi['foreign_net_oi_contracts']:+,d}` 口** (日變動 `{tx_oi['foreign_daily_net_change_contracts']:+,d}`) | 投信 `{tx_oi['trust_net_oi_contracts']:+,d}` 口"
+        )
+    if pc.get("status") == "OK":
+        lines.append(
+            f"- **TAIFEX TXO Put/Call Ratio (`{pc['as_of_date']}`):** OI Ratio **`{pc['put_call_oi_ratio_pct']}%`** (`{pc['signal']}`, 5日變動 `{_fmt_signed_num(pc['change_5d_oi_ratio_pts'])}` pts)"
         )
 
     lines.extend(
         [
             "",
-            "### 5. Watchlist Technicals (MA50 / MA200 / RSI-14 / 52W DD)",
-            "| Symbol | Close | 1D % | Dist MA50 | Dist MA200 | RSI(14) | 52W DD |",
-            "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+            "### 4. Backtest-Calibrated Sizing, Valuation & Earnings Radar",
+            "| Symbol | Close | 1D % | 52W DD | Fwd P/E | 20D Vol | Vol-Target Cap | Next Earnings |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
         ]
     )
+    all_sizing = {
+        **engine["tw_pool_plan"]["per_symbol_sizing"],
+        **engine["us_pool_plan"]["per_symbol_sizing"],
+    }
     for q in list(snapshot["tw_market"]["quotes"].values()) + list(snapshot["us_market"]["quotes"].values()):
+        sym = q["symbol"]
         tech = q.get("technicals") or {}
+        fund = q.get("fundamentals") or {}
+        sz = all_sizing.get(sym, {})
+        earn_str = _fmt_val(fund.get("next_earnings_date"))
+        if fund.get("earnings_within_14d"):
+            earn_str = f"⚠️ {earn_str} ({fund['days_to_earnings']}d)"
         lines.append(
-            f"| `{q['symbol']}` | {_fmt_val(q['close'])} | {_fmt_signed_pct(q['daily_change_pct'])} | "
-            f"{_fmt_signed_pct(tech.get('dist_ma50_pct'))} | {_fmt_signed_pct(tech.get('dist_ma200_pct'))} | "
-            f"{_fmt_val(tech.get('rsi_14'))} | {_fmt_signed_pct(tech.get('drawdown_from_52w_high_pct'))} |"
+            f"| `{sym}` | {_fmt_val(q['close'])} | {_fmt_signed_pct(q['daily_change_pct'])} | "
+            f"{_fmt_signed_pct(tech.get('drawdown_from_52w_high_pct'))} | {_fmt_val(fund.get('forward_pe'))} | "
+            f"{_fmt_val(tech.get('realized_vol_20d_pct'), '%')} | **{_fmt_val(sz.get('vol_targeted_max_weight_pct'), '%')}** | {earn_str} |"
         )
 
     lines.extend(
         [
             "",
-            "### 6. Portfolio & Data Quality Gate",
-            f"- **TW Pool:** `{portfolio['tw_pool']['total_allocation_pct']}%` ({'✅ Valid' if portfolio['tw_pool']['allocation_valid'] else '❌ Invalid'}) | "
-            f"**US Pool:** `{portfolio['us_pool']['total_allocation_pct']}%` ({'✅ Valid' if portfolio['us_pool']['allocation_valid'] else '❌ Invalid'}) | "
-            f"**Alerts:** `{len(alerts)}`",
+            "### 5. Market Breadth & Data Quality Gate",
+            f"- **Rotation (20D):** "
+            + " | ".join(
+                f"`{item['pair']}` {_fmt_signed_pct(item['change_20d_pct'])} (`{item['trend_20d']}`)"
+                for item in rot.values()
+            ),
+            f"- **Upcoming Earnings (<=30d):** `{len(earnings)}` | **TW/US Allocation:** `{portfolio['tw_pool']['total_allocation_pct']}%` / `{portfolio['us_pool']['total_allocation_pct']}%` | **Alerts:** `{len(alerts)}`",
         ]
     )
 
@@ -1570,7 +2002,6 @@ def run_pipeline() -> dict[str, Any]:
     tw_watchlist = list(dict.fromkeys(list(tw_pool.get("watchlist", [])) + DEFAULT_TW_WATCHLIST))
     us_watchlist = list(dict.fromkeys(list(us_pool.get("watchlist", [])) + DEFAULT_US_WATCHLIST))
 
-    # Build unified yfinance fetch specifications (deduplicated)
     yf_specs: list[dict[str, Any]] = []
     seen_symbols: set[str] = set()
 
@@ -1581,24 +2012,50 @@ def run_pipeline() -> dict[str, Any]:
             yf_specs.append(spec)
 
     for sym in tw_watchlist:
-        _register_spec({"symbol": sym, "module": "module_1_quotes", "period": "1y", "round_digits": 2, "include_technicals": True})
-    _register_spec({"symbol": TAIEX_SYMBOL, "module": "module_1_quotes", "period": "1y", "round_digits": 2, "include_technicals": True})
+        _register_spec(
+            {
+                "symbol": sym,
+                "module": "module_1_quotes",
+                "period": "1y",
+                "round_digits": 2,
+                "include_technicals": True,
+                "include_fundamentals": sym == "2330.TW",
+            }
+        )
+    _register_spec(
+        {
+            "symbol": TAIEX_SYMBOL,
+            "module": "module_1_quotes",
+            "period": "1y",
+            "round_digits": 2,
+            "include_technicals": True,
+        }
+    )
     for sym in us_watchlist:
-        _register_spec({"symbol": sym, "module": "module_1_quotes", "period": "1y", "round_digits": 2, "include_technicals": True})
-    _register_spec({"symbol": FX_SYMBOL, "module": "module_1_quotes", "period": "1mo", "round_digits": 4})
+        _register_spec(
+            {
+                "symbol": sym,
+                "module": "module_1_quotes",
+                "period": "1y",
+                "round_digits": 2,
+                "include_technicals": True,
+                "include_fundamentals": True,
+            }
+        )
+    _register_spec({"symbol": FX_SYMBOL, "module": "module_1_quotes", "period": "1y", "round_digits": 4, "include_history_stats": True})
 
-    # Regime volatility tickers
-    _register_spec({"symbol": VIX_SYMBOL, "module": "module_2_regime", "period": "1mo", "round_digits": 2})
-    _register_spec({"symbol": VIX3M_SYMBOL, "module": "module_2_regime", "period": "1mo", "round_digits": 2, "severity_on_fail": "WARNING"})
-    _register_spec({"symbol": MOVE_SYMBOL, "module": "module_2_regime", "period": "1mo", "round_digits": 2, "severity_on_fail": "WARNING"})
+    # Regime volatility tickers (1y period for 1Y historical percentiles & 5D surge alerts)
+    _register_spec({"symbol": VIX_SYMBOL, "module": "module_2_regime", "period": "1y", "round_digits": 2, "include_history_stats": True})
+    _register_spec({"symbol": VIX3M_SYMBOL, "module": "module_2_regime", "period": "1y", "round_digits": 2, "severity_on_fail": "WARNING"})
+    _register_spec({"symbol": MOVE_SYMBOL, "module": "module_2_regime", "period": "1y", "round_digits": 2, "include_history_stats": True, "severity_on_fail": "WARNING"})
 
-    # Global macro tickers
+    # Global macro tickers (1y period for 1Y percentiles)
     for sym, label in MACRO_EQUITY_SYMBOLS.items():
         _register_spec({"symbol": sym, "module": "module_3_global_macro", "period": "1y", "round_digits": 2, "include_technicals": True, "label": label, "severity_on_fail": "WARNING"})
     for sym, (label, digits) in MACRO_RATES_FX_SYMBOLS.items():
-        _register_spec({"symbol": sym, "module": "module_3_global_macro", "period": "3mo", "round_digits": digits, "label": label, "severity_on_fail": "WARNING"})
+        _register_spec({"symbol": sym, "module": "module_3_global_macro", "period": "1y", "round_digits": digits, "include_history_stats": True, "label": label, "severity_on_fail": "WARNING"})
     for sym, (label, digits) in MACRO_COMMODITY_CRYPTO_SYMBOLS.items():
-        _register_spec({"symbol": sym, "module": "module_3_global_macro", "period": "3mo", "round_digits": digits, "label": label, "severity_on_fail": "WARNING"})
+        _register_spec({"symbol": sym, "module": "module_3_global_macro", "period": "1y", "round_digits": digits, "include_history_stats": True, "label": label, "severity_on_fail": "WARNING"})
 
     # Breadth & sector rotation ETFs
     for sym in ROTATION_ETFS:
@@ -1631,7 +2088,7 @@ def run_pipeline() -> dict[str, Any]:
     taiex_pullback_analysis = compute_taiex_pullback_analysis(
         taiex_quote=taiex_quote,
         peak_reference=tw_pool.get("taiex_peak_reference", 49822.0),
-        pullback_scenarios=tw_pool.get("pullback_scenarios", [-0.32, -0.35, -0.40]),
+        pullback_scenarios=tw_pool.get("pullback_scenarios", [-0.15, -0.22, -0.30]),
         alerts=alerts,
     )
     tsmc_target_zone_analysis = compute_tsmc_target_zone_analysis(
@@ -1644,14 +2101,15 @@ def run_pipeline() -> dict[str, Any]:
         quote_fx=fx_quote,
         alerts=alerts,
     )
+    upcoming_earnings_30d = collect_upcoming_earnings(tw_quotes, us_quotes, horizon_days=30)
 
-    # --- Module 2: Deterministic Market Regime Circuit Breaker ---
+    # --- Module 2: Backtest-Calibrated Market Regime Circuit Breaker ---
     vix_quote = yf_quotes[VIX_SYMBOL]
     vix3m_quote = yf_quotes[VIX3M_SYMBOL]
     move_quote = yf_quotes[MOVE_SYMBOL]
     market_regime = evaluate_market_regime(vix_quote, vix3m_quote, move_quote, tw_margin, alerts)
 
-    # --- Module 3: Global Macro & FRED Credit/Yield Curves ---
+    # --- Module 3: Global Macro & FRED Credit/Yield Curves (with 1Y Percentiles) ---
     fred_data = fetch_fred_credit_and_curves(alerts)
     global_macro = {
         "equities": {sym: yf_quotes[sym] for sym in MACRO_EQUITY_SYMBOLS},
@@ -1660,25 +2118,41 @@ def run_pipeline() -> dict[str, Any]:
         "fred_credit_and_curves": fred_data,
     }
 
-    # --- Module 4: TW Institutional Flows (TWSE BFI82U) ---
+    # --- Module 4: TW Institutional Spot Flows (TWSE BFI82U) & TAIFEX Derivatives ---
     tw_institutional_flows = fetch_tw_institutional_flows(alerts)
+    taifex_derivatives = fetch_taifex_derivatives(alerts)
 
     # --- Module 5: Market Breadth & Sector Rotation ---
     market_breadth_rotation = compute_market_breadth_rotation(yf_series, alerts)
 
-    # --- Module 6: Data Quality Gate (Staleness Guard & Portfolio Allocation) ---
+    # --- Module 6: Backtest-Calibrated Entry & Vol-Targeted Sizing Engine ---
+    entry_action_engine = compute_entry_action_engine(
+        market_regime=market_regime,
+        tw_pool=tw_pool,
+        us_pool=us_pool,
+        taiex_pullback=taiex_pullback_analysis,
+        tw_quotes=tw_quotes,
+        us_quotes=us_quotes,
+        tw_flows=tw_institutional_flows,
+    )
+
+    # --- Module 7: Data Quality Gate (Staleness Guard & Portfolio Allocation) ---
     for sym, q in yf_quotes.items():
         check_staleness(sym, q.get("trading_date"), today_tpe, alerts)
     check_staleness("tw_margin_ratio", tw_margin.get("as_of_date"), today_tpe, alerts)
     check_staleness("tw_institutional_flows", tw_institutional_flows.get("as_of_date"), today_tpe, alerts)
+    check_staleness("taifex_tx_futures", taifex_derivatives["tx_futures_oi"].get("as_of_date"), today_tpe, alerts)
+    check_staleness("taifex_put_call_ratio", taifex_derivatives["txo_put_call_ratio"].get("as_of_date"), today_tpe, alerts)
     for sid, entry in fred_data.items():
         check_staleness(f"FRED:{sid}", entry.get("as_of_date"), today_tpe, alerts)
 
     tw_pool_status = validate_pool_allocation("tw_pool", tw_pool, alerts)
     tw_pool_status["tsmc_target_zones_twd"] = tw_pool.get("tsmc_target_zones_twd")
+    tw_pool_status["vol_target_annual_pct"] = tw_pool.get("vol_target_annual_pct")
 
     us_pool_status = validate_pool_allocation("us_pool", us_pool, alerts)
     us_pool_status["tranche_plan"] = us_pool.get("tranche_plan")
+    us_pool_status["vol_target_annual_pct"] = us_pool.get("vol_target_annual_pct")
 
     portfolio_status = {
         "strategy_mode": portfolio_state.get("strategy_mode"),
@@ -1693,6 +2167,8 @@ def run_pipeline() -> dict[str, Any]:
         "schema_version": SCHEMA_VERSION,
         "generated_at_utc": generated_at_utc,
         "market_regime": market_regime,
+        "entry_action_engine": entry_action_engine,
+        "upcoming_earnings_30d": upcoming_earnings_30d,
         "global_macro": global_macro,
         "market_breadth_rotation": market_breadth_rotation,
         "tw_market": {
@@ -1701,6 +2177,7 @@ def run_pipeline() -> dict[str, Any]:
             "taiex_pullback_analysis": taiex_pullback_analysis,
             "tsmc_target_zone_analysis": tsmc_target_zone_analysis,
             "institutional_flows": tw_institutional_flows,
+            "taifex_derivatives": taifex_derivatives,
         },
         "us_market": {
             "quotes": us_quotes,

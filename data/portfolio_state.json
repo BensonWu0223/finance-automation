@@ -9,12 +9,21 @@
       "0050.TW",
       "00631L.TW"
     ],
+    "leveraged_symbols": [
+      "00631L.TW"
+    ],
     "taiex_peak_reference": 49822.0,
     "pullback_scenarios": [
-      -0.32,
-      -0.35,
-      -0.40
+      -0.15,
+      -0.22,
+      -0.30
     ],
+    "tranche_plan": [
+      0.5,
+      0.3,
+      0.2
+    ],
+    "vol_target_annual_pct": 18.0,
     "tsmc_target_zones_twd": {
       "conservative": null,
       "aggressive": null
@@ -33,10 +42,16 @@
       "INTC",
       "BWXT"
     ],
+    "pullback_scenarios": [
+      -0.2,
+      -0.3,
+      -0.4
+    ],
     "tranche_plan": [
-      0.50,
-      0.30,
-      0.20
-    ]
+      0.5,
+      0.3,
+      0.2
+    ],
+    "vol_target_annual_pct": 20.0
   }
 }
