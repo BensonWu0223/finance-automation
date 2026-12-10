@@ -2,8 +2,10 @@ name: Daily Quant Snapshot Pipeline
 
 on:
   schedule:
-    # UTC 23:00 Sunday-Thursday = Taiwan Time (UTC+8) 07:00 Monday-Friday
+    # UTC 23:00 Sun-Thu = Taiwan (UTC+8) 07:00 Mon-Fri (after US close, before TW open)
     - cron: '0 23 * * 0-4'
+    # UTC 12:30 Mon-Fri = Taiwan (UTC+8) 20:30 Mon-Fri (fresh TW close, TWSE/TAIFEX flows before US pre-market)
+    - cron: '30 12 * * 1-5'
   workflow_dispatch:
 
 permissions:
