@@ -15,8 +15,8 @@
 - **tw_pool (TWD):**
   - `cash_pct`: `100.0`
   - `positions`: `[]`
-  - `watchlist`: `["2330.TW", "0050.TW", "00631L.TW"]`
-  - `leveraged_symbols`: `["00631L.TW"]`（`YELLOW` / `RED` 期間強制鎖定建議倉位為 `0%`）
+  - `watchlist`: `["2330.TW", "0050.TW"]`
+  - `leveraged_symbols`: `[]`（若加入槓桿標的，`YELLOW` / `RED` 期間強制鎖定建議倉位為 `0%`）
   - `taiex_peak_reference`: `49822.0`
   - `pullback_scenarios`: `[-0.15, -0.22, -0.30]`（回測校準：過去 10 年 `^TWII` 最深 `-31.63%`，原 `-32%/-35%/-40%` 為 0 次觸發）
   - `tranche_plan`: `[0.50, 0.30, 0.20]`
@@ -37,7 +37,7 @@
 腳本僅使用免費、免 API Key、免反爬蟲繞過的穩定公開資料源（`yfinance`、TWSE 官方 JSON API、TAIFEX OpenAPI、FRED 公開 CSV），並內建並發抓取與重試退避。
 
 ### 模組 1：台美市場報價、技術位階、估值錨點與財報日曆 (V4 強化)
-1. **抓取標的（`period="1y"`）：** 台股（`2330.TW`, `0050.TW`, `00631L.TW`, `^TWII`，自動以 TWSE `MI_INDEX` 官方收盤價校準 Yahoo 凌晨 `NaN` 落差）、美股（`TSM`, `NVDA`, `AVGO`, `GOOG`, `TSLA`, `INTC`, `BWXT`）、匯率（`TWD=X`）。
+1. **抓取標的（`period="1y"`）：** 台股（`2330.TW`, `0050.TW`, `^TWII`，自動以 TWSE `MI_INDEX` 官方收盤價校準 Yahoo 凌晨 `NaN` 落差）、美股（`TSM`, `NVDA`, `AVGO`, `GOOG`, `TSLA`, `INTC`, `BWXT`）、匯率（`TWD=X`）。
 2. **折溢價與日期對齊：** 計算 `2330` vs `TSM` 折溢價並嚴格標示 `is_same_trading_date`。
 3. **技術位階：** `MA50` / `MA200` 乖離率、`RSI(14)`、距 52 週高點回撤、20 日年化實現波動率（`realized_vol_20d_pct`）。
 4. **估值錨點與財報日曆（V4 新增）：** 對觀察清單個股抓取 `forward_pe`、`trailing_pe`、`revenue_growth_pct`、`next_earnings_date`、`days_to_earnings`、`earnings_within_14d`，並產出統一 `upcoming_earnings_14d` 提醒清單（缺失填 `null`，不得中斷腳本）。
@@ -46,7 +46,7 @@
 1. **核心指標：** `^VIX`、`^VIX3M`（計算 `VIX/VIX3M` 期限結構 `CONTANGO`/`FLAT`/`BACKWARDATION`）、`^MOVE`、TWSE 大盤融資維持率。
 2. **1 年歷史百分位與 5 日急變警示（V4 新增）：** 對 `^VIX`、`^MOVE`、`^TNX`、`DX-Y.NYB`、`JPY=X` 與 FRED `BAMLH0A0HYM2` 計算 **1 年百分位（`percentile_1y_pct`, 0–100）** 與 **5 日變化率／基點變化**；當 `^VIX` 5 日飆升 `>= +25%` 或 `HY OAS` 5 日擴大 `>= +40 bps` 時觸發 `rapid_spike_alert: true`。
 3. **回測校準後燈號實戰定義：**
-   - **RED (`VIX >= 28.0` OR `tw_margin_ratio < 145.0`)：** **禁開槓桿＋黃金分批準備窗**（歷史回測顯示恐慌倒掛期間清倉最容易砍在低點，反之半年勝率約 90%；嚴禁碰 `00631L.TW` 槓桿、禁止一次重倉，靜待 `VIX/VIX3M < 1.0` 退出倒掛啟動分批買進）。
+   - **RED (`VIX >= 28.0` OR `tw_margin_ratio < 145.0`)：** **禁開槓桿＋黃金分批準備窗**（歷史回測顯示恐慌倒掛期間清倉最容易砍在低點，反之半年勝率約 90%；嚴禁碰槓桿 ETF、禁止一次重倉，靜待 `VIX/VIX3M < 1.0` 退出倒掛啟動分批買進）。
    - **YELLOW (`20.0 <= VIX < 28.0` OR `145.0 <= tw_margin_ratio <= 160.0`)：** **警戒降速＋波動控倉**（禁買槓桿 ETF，若大盤或個股達校準回檔區間且 `VIX/VIX3M < 1.0`，僅允許依波動率上限小批進場）。
    - **GREEN (`VIX < 20.0` AND `tw_margin_ratio > 160.0`)：** **常態趨勢持有＋正常分批**（按波動率目標與分批計畫執行）。
 
@@ -63,7 +63,7 @@
 - `RSP/SPY`、`SMH/SPY`、`XLU/SPY`、`XLP/SPY` 相對強弱比值與 5D/20D 動能。
 
 ### 模組 6：確定性資金進場與波動率控倉引擎 (`entry_action_engine`，V4 新增)
-- **台股池進場訊號：** 結合 `^TWII` 回檔進度（`-15% / -22% / -30%`）、`VIX/VIX3M < 1.0` 右側防接刀濾網、外資連賣天數與波動率目標（`18%`），輸出各標的 **波動率校準建議單檔上限 (`vol_targeted_max_weight_pct`)**，並對 `00631L.TW` 在 `YELLOW`/`RED` 強制標記 `LEVERAGE_BLOCKED (0%)`。
+- **台股池進場訊號：** 結合 `^TWII` 回檔進度（`-15% / -22% / -30%`）、`VIX/VIX3M < 1.0` 右側防接刀濾網、外資連賣天數與波動率目標（`18%`），輸出各標的 **波動率校準建議單檔上限 (`vol_targeted_max_weight_pct`)**，並對 `leveraged_symbols` 在 `YELLOW`/`RED` 強制標記 `LEVERAGE_BLOCKED (0%)`。
 - **美股池進場訊號：** 依 `-20% / -30% / -40%` 區間與 `20%` 波動率目標，自動標出目前哪些觀察股已進入歷史甜蜜區（`tier_reached`）及建議倉位上限，同時提醒 14 天內有財報者避免財報賭博。
 
 ### 模組 7：數據品質預檢門檻 (Data Quality Gate)

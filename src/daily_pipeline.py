@@ -17,7 +17,7 @@ Strictly follows docs/PORTFOLIO_SPEC.md (V4):
 - Module 5: Market Breadth & Sector Rotation (RSP/SPY, SMH/SPY, XLU/SPY, XLP/SPY).
 - Module 6: Backtest-calibrated Entry & Volatility-Targeted Sizing Engine
             (TW -15/-22/-30% @ 18% vol target; US -20/-30/-40% @ 20% vol target;
-            00631L leverage lock in YELLOW/RED; VIX/VIX3M < 1.0 anti-knife filter).
+            leverage lock in YELLOW/RED; VIX/VIX3M < 1.0 anti-knife filter).
 - Module 7: Data Quality Gate (no silent zero-degradation, staleness guard,
             100.0% +- 0.01% pool allocation validation) + $GITHUB_STEP_SUMMARY.
 """
@@ -50,7 +50,7 @@ MAX_HISTORY_DAYS = 30
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
 
-DEFAULT_TW_WATCHLIST = ["2330.TW", "0050.TW", "00631L.TW"]
+DEFAULT_TW_WATCHLIST = ["2330.TW", "0050.TW"]
 DEFAULT_US_WATCHLIST = ["TSM", "NVDA", "AVGO", "GOOG", "TSLA", "INTC", "BWXT"]
 TAIEX_SYMBOL = "^TWII"
 FX_SYMBOL = "TWD=X"
@@ -1637,7 +1637,7 @@ def compute_entry_action_engine(
 
     # --- TW Pool Sizing & Tranche Readiness ---
     tw_vol_target = safe_float(tw_pool.get("vol_target_annual_pct")) or 18.0
-    leveraged_set = set(tw_pool.get("leveraged_symbols") or ["00631L.TW"])
+    leveraged_set = set(tw_pool.get("leveraged_symbols") or [])
     reached_tw_tiers = [
         sc["drawdown_pct"]
         for sc in taiex_pullback.get("scenarios", [])

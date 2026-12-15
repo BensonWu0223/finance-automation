@@ -6,12 +6,9 @@
     "positions": [],
     "watchlist": [
       "2330.TW",
-      "0050.TW",
-      "00631L.TW"
+      "0050.TW"
     ],
-    "leveraged_symbols": [
-      "00631L.TW"
-    ],
+    "leveraged_symbols": [],
     "taiex_peak_reference": 49822.0,
     "pullback_scenarios": [
       -0.15,
