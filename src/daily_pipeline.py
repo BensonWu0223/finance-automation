@@ -39,7 +39,7 @@ import pandas as pd
 import requests
 import yfinance as yf
 
-SCHEMA_VERSION = "4.0"
+SCHEMA_VERSION = "4.2"
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PORTFOLIO_STATE_PATH = PROJECT_ROOT / "data" / "portfolio_state.json"
@@ -1628,6 +1628,7 @@ def compute_entry_action_engine(
     tw_quotes: dict[str, dict[str, Any]],
     us_quotes: dict[str, dict[str, Any]],
     tw_flows: dict[str, Any],
+    fred_data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Deterministic backtest-calibrated entry & volatility-targeted sizing engine."""
     signal = market_regime["signal"]
@@ -1720,6 +1721,22 @@ def compute_entry_action_engine(
             "action_hint": hint,
         }
 
+    us_in_zone = [sym for sym, sz in us_sizing.items() if sz.get("deepest_tier_reached_pct") is not None]
+    hy = (fred_data or {}).get("BAMLH0A0HYM2") or {}
+    us_credit_safe = bool(
+        hy.get("value_pct") is not None
+        and not hy.get("rapid_spike_alert")
+        and hy.get("stress_level") != "STRESS"
+    )
+    if not vix_curve_safe:
+        us_verdict = "WAIT_VIX_BACKWARDATION_EXIT"
+    elif fred_data is not None and not us_credit_safe:
+        us_verdict = "WAIT_US_CREDIT_STRESS_COOLING"
+    elif us_in_zone:
+        us_verdict = f"BUY_ZONE_ACTIVE ({len(us_in_zone)}/{len(us_sizing)})_APPLY_VOL_CAP"
+    else:
+        us_verdict = "HOLD_CASH_WAIT_FOR_-20%_PULLBACK"
+
     return {
         "vix_curve_safe_for_entry": vix_curve_safe,
         "leverage_allowed": leverage_allowed,
@@ -1733,6 +1750,8 @@ def compute_entry_action_engine(
         "us_pool_plan": {
             "vol_target_annual_pct": us_vol_target,
             "pullback_tiers_pct": us_tiers_pct,
+            "symbols_in_buy_zone": us_in_zone,
+            "verdict": us_verdict,
             "per_symbol_sizing": us_sizing,
         },
     }
@@ -1801,53 +1820,64 @@ def compute_entry_checklist(
     market_regime: dict[str, Any],
     taiex_pullback: dict[str, Any],
     tw_flows: dict[str, Any],
+    fred_data: dict[str, Any],
+    global_macro: dict[str, Any],
     entry_engine: dict[str, Any],
     upcoming_earnings_30d: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Deterministic 4-item Entry Checklist for objective buy/wait decisions."""
-    signal = market_regime["signal"]
+    """Deterministic independent 4-item Entry Checklists for TW and US pools."""
+    tw_regime_signal = market_regime["signal"]
+    vix_val = safe_float(market_regime["indicators"]["vix"].get("value"))
     vts_ratio = safe_float(
         market_regime["indicators"]["vix_term_structure"].get("ratio_vix_to_vix3m")
     )
     vts_state = market_regime["indicators"]["vix_term_structure"].get("state")
+    vix_curve_pass = bool(vts_ratio is not None and vts_ratio < 1.0)
+    vix_curve_detail = (
+        f"比值 {vts_ratio}（{vts_state}，非急跌踩踏）"
+        if vix_curve_pass
+        else f"比值 {vts_ratio}（{vts_state}，避免接飛刀）"
+    )
 
+    # --- 1. TW Pool Independent 4-Item Checklist ---
+    tw_sizing = entry_engine["tw_pool_plan"]["per_symbol_sizing"]
+    tw_symbols = set(tw_sizing.keys())
     tw_tiers_reached = entry_engine["tw_pool_plan"].get("taiex_tiers_reached_pct") or []
     taiex_dd = safe_float(taiex_pullback.get("current_drawdown_from_peak_pct"))
-    c1_pass = len(tw_tiers_reached) > 0
-
-    c2_pass = bool(vts_ratio is not None and vts_ratio < 1.0)
+    tw_c1_pass = len(tw_tiers_reached) > 0
+    tw_c2_pass = vix_curve_pass
 
     foreign_streak = tw_flows.get("foreign_consecutive_days")
-    c3_pass = bool(foreign_streak is not None and foreign_streak > -3)
+    tw_c3_pass = bool(foreign_streak is not None and foreign_streak > -3)
 
-    near_earnings = [e for e in upcoming_earnings_30d if e.get("days_to_earnings", 99) <= 3]
-    c4_pass = len(near_earnings) == 0
+    tw_near_earnings = [
+        e
+        for e in upcoming_earnings_30d
+        if e.get("symbol") in tw_symbols and e.get("days_to_earnings", 99) <= 3
+    ]
+    tw_c4_pass = len(tw_near_earnings) == 0
 
-    items = [
+    tw_items = [
         {
-            "id": "pullback_zone",
-            "label": "大盤達校準回檔區間 (-15% / -22% / -30%)",
-            "passed": c1_pass,
+            "id": "tw_pullback_zone",
+            "label": "台股大盤達校準回檔區間 (-15% / -22% / -30%)",
+            "passed": tw_c1_pass,
             "detail": (
                 f"已達 {tw_tiers_reached}（目前回檔 {taiex_dd}%）"
-                if c1_pass
+                if tw_c1_pass
                 else f"尚未達標（目前回檔 {taiex_dd}%，需達 -15%）"
             ),
         },
         {
             "id": "vix_curve_normal",
             "label": "恐慌曲線未倒掛 (VIX/VIX3M < 1.0)",
-            "passed": c2_pass,
-            "detail": (
-                f"比值 {vts_ratio}（{vts_state}，非急跌踩踏）"
-                if c2_pass
-                else f"比值 {vts_ratio}（{vts_state}，避免接飛刀）"
-            ),
+            "passed": tw_c2_pass,
+            "detail": vix_curve_detail,
         },
         {
-            "id": "foreign_flow_stabilized",
-            "label": "外資現貨停止連續重賣 (非連賣 >= 3 天)",
-            "passed": c3_pass,
+            "id": "tw_foreign_flow_stabilized",
+            "label": "台股外資現貨停止連續重賣 (非連賣 >= 3 天)",
+            "passed": tw_c3_pass,
             "detail": (
                 f"外資近況：{foreign_streak:+d} 日"
                 if foreign_streak is not None
@@ -1855,49 +1885,205 @@ def compute_entry_checklist(
             ),
         },
         {
-            "id": "no_imminent_earnings",
-            "label": "核心觀察股非財報前 3 天內",
-            "passed": c4_pass,
+            "id": "tw_no_imminent_earnings",
+            "label": "台股觀察股非財報前 3 天內",
+            "passed": tw_c4_pass,
             "detail": (
-                "無 3 天內即刻財報干擾"
-                if c4_pass
-                else "即將開獎：" + ", ".join(f"{e['symbol']}({e['days_to_earnings']}d)" for e in near_earnings)
+                "無 3 天內台股財報干擾"
+                if tw_c4_pass
+                else "即將開獎："
+                + ", ".join(f"{e['symbol']}({e['days_to_earnings']}d)" for e in tw_near_earnings)
             ),
         },
     ]
+    tw_passed = sum(1 for it in tw_items if it["passed"])
+    tw_total = len(tw_items)
+    tw_is_red = (tw_regime_signal == "RED") or (not tw_c2_pass)
 
-    passed_count = sum(1 for it in items if it["passed"])
-    total_count = len(items)
+    if tw_is_red:
+        tw_subject_tag = "🔴警戒"
+        tw_one_line_action = "台股恐慌／融資警戒期：嚴禁槓桿，抱緊現金等待恐慌退潮再分批"
+    elif tw_passed == tw_total:
+        tw_subject_tag = "🔔觸發"
+        tw_one_line_action = "台股 4/4 條件達標：可依波動率上限啟動台股第一批分批掛單"
+    elif tw_passed >= 3:
+        tw_subject_tag = "🟡留意"
+        tw_one_line_action = f"台股 {tw_passed}/4 達標：接近進場門檻，續抱現金盯最後一格條件"
+    else:
+        tw_subject_tag = "🟡觀望"
+        tw_one_line_action = f"台股 {tw_passed}/4 達標：今天不用動作，台股續抱現金觀望"
 
-    # Also summarize US stocks currently in calibrated buy zones (-20/-30/-40%)
+    # --- 2. US Pool Independent 4-Item Checklist ---
+    us_sizing = entry_engine["us_pool_plan"]["per_symbol_sizing"]
+    us_symbols = set(us_sizing.keys())
     us_in_zone = [
         sym
-        for sym, sz in entry_engine["us_pool_plan"]["per_symbol_sizing"].items()
+        for sym, sz in us_sizing.items()
         if sz.get("deepest_tier_reached_pct") is not None
     ]
+    us_total_syms = len(us_sizing)
+    ndx_dd = safe_float(
+        (((global_macro.get("equities") or {}).get("^NDX") or {}).get("technicals") or {}).get(
+            "drawdown_from_52w_high_pct"
+        )
+    )
+    sox_dd = safe_float(
+        (((global_macro.get("equities") or {}).get("^SOX") or {}).get("technicals") or {}).get(
+            "drawdown_from_52w_high_pct"
+        )
+    )
+    us_ref_parts: list[str] = []
+    if ndx_dd is not None:
+        us_ref_parts.append(f"NDX {ndx_dd}%")
+    if sox_dd is not None:
+        us_ref_parts.append(f"SOX {sox_dd}%")
+    us_ref_suffix = f"（{' / '.join(us_ref_parts)}）" if us_ref_parts else ""
 
-    if signal == "RED" or not c2_pass:
-        subject_tag = "🔴警戒"
-        one_line_action = "恐慌警戒期：嚴禁槓桿，抱緊現金等待恐慌退潮再分批"
-    elif passed_count == total_count:
+    us_c1_pass = len(us_in_zone) > 0
+    us_c2_pass = vix_curve_pass
+
+    hy = fred_data.get("BAMLH0A0HYM2") or {}
+    hy_val = safe_float(hy.get("value_pct"))
+    hy_5d_bps = safe_float(hy.get("change_5obs_bps"))
+    hy_stress = hy.get("stress_level")
+    hy_rapid_spike = bool(hy.get("rapid_spike_alert"))
+    us_c3_pass = bool(hy_val is not None and not hy_rapid_spike and hy_stress != "STRESS")
+    if hy_val is None:
+        us_credit_detail = "高收益債利差 (HY OAS) 資料缺漏"
+    else:
+        bps_text = f"，5日 {hy_5d_bps:+.1f} bps" if hy_5d_bps is not None else ""
+        if us_c3_pass:
+            us_credit_detail = f"HY OAS {hy_val:.2f}%（{hy_stress}{bps_text}，未觸發急飆）"
+        else:
+            us_credit_detail = f"HY OAS {hy_val:.2f}%（{hy_stress}{bps_text}，信用緊縮警戒）"
+
+    us_near_earnings = [
+        e
+        for e in upcoming_earnings_30d
+        if e.get("symbol") in us_symbols and e.get("days_to_earnings", 99) <= 3
+    ]
+    us_c4_pass = len(us_near_earnings) == 0
+
+    us_items = [
+        {
+            "id": "us_pullback_zone",
+            "label": "美股觀察股達校準回檔甜區 (-20% / -30% / -40%)",
+            "passed": us_c1_pass,
+            "detail": (
+                f"{len(us_in_zone)}/{us_total_syms} 檔入甜區{us_ref_suffix}"
+                if us_c1_pass
+                else f"0/{us_total_syms} 檔達 -20% 甜區{us_ref_suffix}"
+            ),
+        },
+        {
+            "id": "vix_curve_normal",
+            "label": "恐慌曲線未倒掛 (VIX/VIX3M < 1.0)",
+            "passed": us_c2_pass,
+            "detail": vix_curve_detail,
+        },
+        {
+            "id": "us_credit_stable",
+            "label": "美股信用利差未急飆 (HY OAS < 4.5% 且 5日 < +40bps)",
+            "passed": us_c3_pass,
+            "detail": us_credit_detail,
+        },
+        {
+            "id": "us_no_imminent_earnings",
+            "label": "美股觀察股非財報前 3 天內",
+            "passed": us_c4_pass,
+            "detail": (
+                "無 3 天內美股財報干擾"
+                if us_c4_pass
+                else "即將開獎："
+                + ", ".join(f"{e['symbol']}({e['days_to_earnings']}d)" for e in us_near_earnings)
+            ),
+        },
+    ]
+    us_passed = sum(1 for it in us_items if it["passed"])
+    us_total = len(us_items)
+    us_vix_red = bool(vix_val is not None and vix_val >= 28.0)
+    us_is_red = us_vix_red or (not us_c2_pass) or hy_rapid_spike or (hy_stress == "STRESS")
+    if us_is_red:
+        us_regime_signal = "RED"
+    elif vix_val is None or vix_val >= 20.0 or hy_stress == "ELEVATED":
+        us_regime_signal = "YELLOW"
+    else:
+        us_regime_signal = "GREEN"
+
+    if us_is_red:
+        us_subject_tag = "🔴警戒"
+        us_one_line_action = "美股恐慌／信用警戒期：嚴禁槓桿，抱緊美元現金待波動與利差回穩"
+    elif us_passed == us_total:
+        us_subject_tag = "🔔觸發"
+        us_one_line_action = (
+            f"美股 4/4 條件達標：可依波動率上限啟動美股第一批掛單（{len(us_in_zone)}/{us_total_syms} 檔入甜區）"
+        )
+    elif us_passed >= 3:
+        us_subject_tag = "🟡留意"
+        us_one_line_action = f"美股 {us_passed}/4 達標：接近進場門檻，先抱美元現金盯最後一格條件"
+    else:
+        us_subject_tag = "🟡觀望"
+        us_one_line_action = f"美股 {us_passed}/4 達標：今天不用動作，美股續抱美元現金觀望"
+
+    # --- 3. Combined Headline Summary (backwards-compatible top-level keys) ---
+    tw_triggered = tw_subject_tag == "🔔觸發"
+    us_triggered = us_subject_tag == "🔔觸發"
+    if tw_triggered and us_triggered:
         subject_tag = "🔔觸發"
-        one_line_action = "4/4 條件全數達標：可依波動率上限啟動第一批分批掛單"
-    elif passed_count >= 3:
+        one_line_action = "台股 4/4・美股 4/4 皆達標：雙池可依各自波動率上限啟動第一批分批掛單"
+    elif tw_triggered:
+        subject_tag = "🔔觸發"
+        one_line_action = f"台股 4/4 達標可啟動首批；美股 {us_passed}/4（{us_subject_tag}）暫續觀望"
+    elif us_triggered:
+        subject_tag = "🔔觸發"
+        one_line_action = f"美股 4/4 達標可啟動首批；台股 {tw_passed}/4（{tw_subject_tag}）暫續觀望"
+    elif tw_is_red and us_is_red:
+        subject_tag = "🔴警戒"
+        one_line_action = "台美恐慌警戒期：嚴禁槓桿，雙池抱緊現金等待恐慌退潮再分批"
+    elif tw_is_red or us_is_red:
+        subject_tag = "🔴警戒"
+        one_line_action = (
+            f"單池進入警戒（台股 {tw_subject_tag} {tw_passed}/4｜美股 {us_subject_tag} {us_passed}/4）：嚴控風險、續抱現金"
+        )
+    elif max(tw_passed, us_passed) >= 3:
         subject_tag = "🟡留意"
-        one_line_action = f"{passed_count}/4 達標：接近進場門檻，先續抱現金盯最後一格條件"
+        one_line_action = f"接近進場門檻（台股 {tw_passed}/4｜美股 {us_passed}/4）：續抱現金盯最後一格條件"
     else:
         subject_tag = "🟡觀望"
-        one_line_action = f"{passed_count}/4 達標：今天不用動作，續抱 100% 現金安心觀望"
+        one_line_action = f"未達進場門檻（台股 {tw_passed}/4｜美股 {us_passed}/4）：續抱 100% 現金安心觀望"
 
     return {
-        "passed_count": passed_count,
-        "total_count": total_count,
-        "score_label": f"{passed_count} / {total_count}",
-        "all_passed": passed_count == total_count,
+        "passed_count": max(tw_passed, us_passed),
+        "total_count": 4,
+        "score_label": f"TW {tw_passed}/4 · US {us_passed}/4",
+        "all_passed": tw_triggered or us_triggered,
         "subject_tag": subject_tag,
         "one_line_action": one_line_action,
         "us_symbols_in_buy_zone": us_in_zone,
-        "items": items,
+        "tw": {
+            "pool": "TW",
+            "regime_signal": tw_regime_signal,
+            "passed_count": tw_passed,
+            "total_count": tw_total,
+            "score_label": f"{tw_passed} / {tw_total}",
+            "all_passed": tw_passed == tw_total,
+            "subject_tag": tw_subject_tag,
+            "one_line_action": tw_one_line_action,
+            "items": tw_items,
+        },
+        "us": {
+            "pool": "US",
+            "regime_signal": us_regime_signal,
+            "passed_count": us_passed,
+            "total_count": us_total,
+            "score_label": f"{us_passed} / {us_total}",
+            "all_passed": us_passed == us_total,
+            "subject_tag": us_subject_tag,
+            "one_line_action": us_one_line_action,
+            "symbols_in_buy_zone": us_in_zone,
+            "items": us_items,
+        },
+        "items": tw_items,
     }
 
 
@@ -1918,6 +2104,9 @@ def build_state_memory_and_deltas(
     vix_ind = market_regime["indicators"]["vix"]
     vts_ind = market_regime["indicators"]["vix_term_structure"]
 
+    tw_ck_passed = checklist["tw"]["passed_count"]
+    us_ck_passed = checklist["us"]["passed_count"]
+
     today_rec = {
         "date": today_date_iso,
         "signal": market_regime["signal"],
@@ -1933,7 +2122,9 @@ def build_state_memory_and_deltas(
         "foreign_streak": tw_flows.get("foreign_consecutive_days"),
         "tx_foreign_oi": tx.get("foreign_net_oi_contracts"),
         "put_call_oi_ratio": pc.get("put_call_oi_ratio_pct"),
-        "checklist_passed": checklist["passed_count"],
+        "checklist_passed": tw_ck_passed,
+        "tw_checklist_passed": tw_ck_passed,
+        "us_checklist_passed": us_ck_passed,
     }
 
     prior_records = [r for r in history_records if str(r.get("date", "")) < today_date_iso]
@@ -1961,6 +2152,8 @@ def build_state_memory_and_deltas(
     if prev_rec is None:
         new_changes.append("首日建立 30 天狀態記憶基準，明日起將自動追蹤昨日→今日轉折。")
     else:
+        prev_tw_ck = prev_rec.get("tw_checklist_passed", prev_rec.get("checklist_passed"))
+        prev_us_ck = prev_rec.get("us_checklist_passed")
         deltas = {
             "vix_delta": _diff(today_rec["vix"], prev_rec.get("vix"), 2),
             "vix_ratio_delta": _diff(today_rec["vix_ratio"], prev_rec.get("vix_ratio"), 4),
@@ -1977,8 +2170,18 @@ def build_state_memory_and_deltas(
                 else None
             ),
             "checklist_delta": (
-                int(today_rec["checklist_passed"] - prev_rec["checklist_passed"])
-                if prev_rec.get("checklist_passed") is not None
+                int(today_rec["tw_checklist_passed"] - prev_tw_ck)
+                if prev_tw_ck is not None
+                else None
+            ),
+            "tw_checklist_delta": (
+                int(today_rec["tw_checklist_passed"] - prev_tw_ck)
+                if prev_tw_ck is not None
+                else None
+            ),
+            "us_checklist_delta": (
+                int(today_rec["us_checklist_passed"] - prev_us_ck)
+                if prev_us_ck is not None
                 else None
             ),
         }
@@ -1991,12 +2194,19 @@ def build_state_memory_and_deltas(
         if today_rec["vix_state"] != prev_rec.get("vix_state"):
             new_changes.append(f"VIX 期限結構切換：{prev_rec.get('vix_state')} → {today_rec['vix_state']}")
 
-        if deltas["checklist_delta"] not in (None, 0):
+        if deltas["tw_checklist_delta"] not in (None, 0):
             new_changes.append(
-                f"出手清單進度變動：{prev_rec.get('checklist_passed')}/4 → {today_rec['checklist_passed']}/4"
+                f"台股出手清單變動：{prev_tw_ck}/4 → {today_rec['tw_checklist_passed']}/4"
             )
         else:
-            unchanged_notes.append(f"出手清單維持 {today_rec['checklist_passed']}/4")
+            unchanged_notes.append(f"台股出手清單維持 {today_rec['tw_checklist_passed']}/4")
+
+        if deltas["us_checklist_delta"] not in (None, 0):
+            new_changes.append(
+                f"美股出手清單變動：{prev_us_ck}/4 → {today_rec['us_checklist_passed']}/4"
+            )
+        else:
+            unchanged_notes.append(f"美股出手清單維持 {today_rec['us_checklist_passed']}/4")
 
         if deltas["vix_delta"] is not None and abs(deltas["vix_delta"]) >= 1.5:
             new_changes.append(f"VIX 單日明顯變動：{deltas['vix_delta']:+.2f}（現值 {today_rec['vix']}）")
@@ -2148,10 +2358,11 @@ def format_markdown_summary(snapshot: dict[str, Any]) -> str:
     alerts = snapshot["data_quality_alerts"]
 
     lines: list[str] = [
-        f"## {icon} Daily Quant Snapshot (V4 Backtest-Calibrated) — `{signal}`",
+        f"## {icon} Daily Quant Snapshot (V{snapshot.get('schema_version', SCHEMA_VERSION)} Split TW/US Checklists) — `{signal}`",
         f"- **Generated (UTC):** `{snapshot['generated_at_utc']}` | **Mode:** `{portfolio['strategy_mode']}`",
         f"- **Regime Action:** {regime['action_label']}",
-        f"- **TW Pool Verdict:** `{engine['tw_pool_plan']['verdict']}` | **VIX Curve Safe (<1.0):** `{'✅' if engine['vix_curve_safe_for_entry'] else '⚠️'}` | **Leverage Allowed:** `{'✅' if engine['leverage_allowed'] else '🚫 Blocked'}`",
+        f"- **Entry Checklists:** TW `{snapshot['entry_checklist']['tw']['subject_tag']} {snapshot['entry_checklist']['tw']['score_label']}` | US `{snapshot['entry_checklist']['us']['subject_tag']} {snapshot['entry_checklist']['us']['score_label']}`",
+        f"- **Pool Verdicts:** TW `{engine['tw_pool_plan']['verdict']}` | US `{engine['us_pool_plan']['verdict']}` | **VIX Curve Safe (<1.0):** `{'✅' if engine['vix_curve_safe_for_entry'] else '⚠️'}` | **Leverage Allowed:** `{'✅' if engine['leverage_allowed'] else '🚫 Blocked'}`",
         "",
         "### 1. Market Regime & 1Y Historical Percentiles",
         "| Indicator | Value | 1Y Pctl | 5D Chg | Date | Status |",
@@ -2401,11 +2612,14 @@ def run_pipeline() -> dict[str, Any]:
         tw_quotes=tw_quotes,
         us_quotes=us_quotes,
         tw_flows=tw_institutional_flows,
+        fred_data=fred_data,
     )
     entry_checklist = compute_entry_checklist(
         market_regime=market_regime,
         taiex_pullback=taiex_pullback_analysis,
         tw_flows=tw_institutional_flows,
+        fred_data=fred_data,
+        global_macro=global_macro,
         entry_engine=entry_action_engine,
         upcoming_earnings_30d=upcoming_earnings_30d,
     )
