@@ -1,6 +1,6 @@
 {
   "schema_version": "4.2",
-  "generated_at_utc": "2026-12-31T23:26:55Z",
+  "generated_at_utc": "2027-01-01T13:29:04Z",
   "entry_checklist": {
     "passed_count": 4,
     "total_count": 4,
@@ -248,7 +248,7 @@
           "deepest_tier_reached_pct": -30.0,
           "realized_vol_20d_pct": 48.26,
           "vol_targeted_max_weight_pct": 41.4,
-          "forward_pe": 14.48,
+          "forward_pe": 14.49,
           "earnings_within_14d": true,
           "action_hint": "BUY_ZONE_-30%_CAUTION_EARNINGS_WITHIN_14D"
         },
@@ -284,7 +284,7 @@
           "deepest_tier_reached_pct": null,
           "realized_vol_20d_pct": 50.18,
           "vol_targeted_max_weight_pct": 39.9,
-          "forward_pe": 180.53,
+          "forward_pe": 180.13,
           "earnings_within_14d": false,
           "action_hint": "WAIT_FOR_-20%_PULLBACK"
         },
@@ -302,7 +302,7 @@
           "deepest_tier_reached_pct": -40.0,
           "realized_vol_20d_pct": 37.84,
           "vol_targeted_max_weight_pct": 52.9,
-          "forward_pe": 26.4,
+          "forward_pe": 26.38,
           "earnings_within_14d": false,
           "action_hint": "BUY_ZONE_-40%_APPLY_VOL_CAP"
         }
@@ -414,9 +414,9 @@
       },
       "DX-Y.NYB": {
         "symbol": "DX-Y.NYB",
-        "close": 107.45,
+        "close": 107.44,
         "prev_close": 107.0,
-        "daily_change_pct": 0.42,
+        "daily_change_pct": 0.41,
         "trading_date": "2026-12-31",
         "status": "OK",
         "name": "US Dollar Index (DXY)",
@@ -427,56 +427,56 @@
       },
       "JPY=X": {
         "symbol": "JPY=X",
-        "close": 162.75,
-        "prev_close": 162.736,
-        "daily_change_pct": 0.01,
-        "trading_date": "2026-12-31",
+        "close": 162.55,
+        "prev_close": 162.427,
+        "daily_change_pct": 0.08,
+        "trading_date": "2027-01-01",
         "status": "OK",
         "name": "USD/JPY",
         "history_stats": {
-          "percentile_1y_pct": 97.2,
-          "change_5d_pct": 0.71
+          "percentile_1y_pct": 96.0,
+          "change_5d_pct": 0.46
         }
       }
     },
     "commodities_crypto": {
       "GC=F": {
         "symbol": "GC=F",
-        "close": 3588.9,
+        "close": 3596.7,
         "prev_close": 3533.6,
-        "daily_change_pct": 1.56,
+        "daily_change_pct": 1.79,
         "trading_date": "2026-12-31",
         "status": "OK",
         "name": "Gold Futures (USD/oz)",
         "history_stats": {
           "percentile_1y_pct": 2.4,
-          "change_5d_pct": -0.82
+          "change_5d_pct": -0.61
         }
       },
       "CL=F": {
         "symbol": "CL=F",
-        "close": 80.64,
+        "close": 80.87,
         "prev_close": 76.36,
-        "daily_change_pct": 5.61,
+        "daily_change_pct": 5.91,
         "trading_date": "2026-12-31",
         "status": "OK",
         "name": "WTI Crude Oil (USD/bbl)",
         "history_stats": {
-          "percentile_1y_pct": 31.3,
-          "change_5d_pct": -0.8
+          "percentile_1y_pct": 31.5,
+          "change_5d_pct": -0.52
         }
       },
       "BTC-USD": {
         "symbol": "BTC-USD",
-        "close": 49174.61,
-        "prev_close": 49938.2,
-        "daily_change_pct": -1.53,
-        "trading_date": "2026-12-31",
+        "close": 49447.69,
+        "prev_close": 49323.19,
+        "daily_change_pct": 0.25,
+        "trading_date": "2027-01-01",
         "status": "OK",
         "name": "Bitcoin (USD)",
         "history_stats": {
-          "percentile_1y_pct": 8.7,
-          "change_5d_pct": -0.25
+          "percentile_1y_pct": 10.3,
+          "change_5d_pct": 0.43
         }
       }
     },
@@ -581,8 +581,7 @@
         "high_52w": 49822.55,
         "drawdown_from_52w_high_pct": -22.05,
         "realized_vol_20d_pct": 40.96
-      },
-      "source_reconciled": "TWSE_MI_INDEX"
+      }
     },
     "quotes": {
       "2330.TW": {
@@ -605,7 +604,7 @@
         },
         "fundamentals": {
           "forward_pe": 14.34,
-          "trailing_pe": 22.31,
+          "trailing_pe": 22.06,
           "revenue_growth_pct": 50.9,
           "next_earnings_date": "2027-01-14",
           "days_to_earnings": 13,
@@ -629,8 +628,7 @@
           "high_52w": 116.5,
           "drawdown_from_52w_high_pct": -21.97,
           "realized_vol_20d_pct": 42.8
-        },
-        "source_reconciled": "TWSE_MI_INDEX"
+        }
       }
     },
     "taiex_pullback_analysis": {
@@ -778,7 +776,7 @@
           "realized_vol_20d_pct": 48.26
         },
         "fundamentals": {
-          "forward_pe": 14.48,
+          "forward_pe": 14.49,
           "trailing_pe": 21.98,
           "revenue_growth_pct": 50.9,
           "next_earnings_date": "2027-01-14",
@@ -860,7 +858,7 @@
         },
         "fundamentals": {
           "forward_pe": 17.95,
-          "trailing_pe": 14.5,
+          "trailing_pe": 14.49,
           "revenue_growth_pct": 24.7,
           "next_earnings_date": "2027-02-03",
           "days_to_earnings": 33,
@@ -886,8 +884,8 @@
           "realized_vol_20d_pct": 50.18
         },
         "fundamentals": {
-          "forward_pe": 180.53,
-          "trailing_pe": 428.56,
+          "forward_pe": 180.13,
+          "trailing_pe": 433.32,
           "revenue_growth_pct": -0.2,
           "next_earnings_date": "2027-01-27",
           "days_to_earnings": 26,
@@ -940,7 +938,7 @@
           "realized_vol_20d_pct": 37.84
         },
         "fundamentals": {
-          "forward_pe": 26.4,
+          "forward_pe": 26.38,
           "trailing_pe": 33.81,
           "revenue_growth_pct": 10.0,
           "next_earnings_date": "2027-02-22",
@@ -951,24 +949,24 @@
     },
     "fx_usd_twd": {
       "symbol": "TWD=X",
-      "close": 33.114,
+      "close": 33.0668,
       "prev_close": 33.006,
-      "daily_change_pct": 0.33,
+      "daily_change_pct": 0.18,
       "trading_date": "2026-12-31",
       "status": "OK",
       "history_stats": {
-        "percentile_1y_pct": 99.6,
-        "change_5d_pct": 0.11
+        "percentile_1y_pct": 97.2,
+        "change_5d_pct": -0.03
       }
     }
   },
   "arbitrage_2330_tsm": {
     "tw_2330_close_twd": 2150.0,
     "tsm_adr_close_usd": 339.09,
-    "usd_twd_rate": 33.114,
+    "usd_twd_rate": 33.0668,
     "adr_conversion_ratio": 5.0,
-    "tsm_implied_twd": 2245.73,
-    "premium_discount_pct": 4.45,
+    "tsm_implied_twd": 2242.52,
+    "premium_discount_pct": 4.3,
     "tw_trading_date": "2026-12-31",
     "us_trading_date": "2026-12-31",
     "fx_trading_date": "2026-12-31",
